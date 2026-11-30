@@ -1106,6 +1106,37 @@ Deno.serve(async (req) => {
           }
         } catch { /* tenta de novo na próxima rodada */ }
       }
+      // lead que VOLTOU: conversa antiga (2+ dias) em que o paciente mandou de novo o quiz do site ou a mensagem do anúncio.
+      // Marca na ficha e põe na Rotina da Ana (a Bia já responde retomando de onde parou, pelo comportamento dela).
+      let voltaram = 0;
+      try {
+        const REVOLTA = /acabei de preencher|quero saber mais|tenho interesse|gostaria de (saber mais|agendar|uma avalia)|oportunidade do 13|vi (o|seu) an[uú]ncio/i;
+        const hdrV = { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json" };
+        const hojeV = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+        const cand = arr.filter((c: any) => c.tel8 && !foraS.has(c.tel8) && c.ultima_em && Date.now() - Date.parse(c.ultima_em) < 6 * 60000
+          && c.criado_em && Date.now() - Date.parse(c.criado_em) > 2 * 86400000).slice(0, 8);
+        for (const c of cand) {
+          const ms = (await gm(`/chat/${encodeURIComponent(c.chat_id)}/messages?page=1&pageSize=30`) || []).map(mensagem).filter(Boolean)
+            .filter((m: any) => m.em).sort((a: any, b: any) => Date.parse(a.em) - Date.parse(b.em));
+          const pac = ms.filter((m: any) => m.de === "paciente");
+          const k = pac.findIndex((m: any) => Date.now() - Date.parse(m.em) < 10 * 60000 && REVOLTA.test(m.texto || ""));
+          if (k < 1) continue;                                                    // precisa ter conversa antes
+          if (Date.parse(pac[k].em) - Date.parse(pac[k - 1].em) < 2 * 86400000) continue;
+          const fr = await fetch(SB_URL + `/rest/v1/funil_pacientes?select=id,dados&dados->>telefone=like.*${c.tel8}&limit=1`, { headers: hdrV }).then((r) => r.ok ? r.json() : []);
+          const f = fr[0]; if (!f) continue;
+          const d = f.dados || {};
+          if (d.voltouEm === hojeV) continue;
+          const dias = Math.round((Date.parse(pac[k].em) - Date.parse(pac[k - 1].em)) / 86400000);
+          d.voltouEm = hojeV;
+          if (d.etapa === "perdido") d.etapa = "triagem";
+          d.proximaAcao = "Lead voltou (clicou de novo depois de " + dias + " dias): acompanhar a conversa com a Bia";
+          d.dataProximaAcao = hojeV;
+          d.historico = (Array.isArray(d.historico) ? d.historico : []).concat([{ data: hojeV, texto: "Lead voltou: mandou de novo o quiz/anúncio depois de " + dias + " dias parado" }]).slice(-60);
+          d.atualizadoEm = new Date().toISOString();
+          await fetch(SB_URL + `/rest/v1/funil_pacientes?id=eq.${encodeURIComponent(f.id)}`, { method: "PATCH", headers: hdrV, body: JSON.stringify({ dados: d }) });
+          voltaram++;
+        }
+      } catch (e) { console.log("voltaram: erro", String(e)); }
       if (arr.length) {
         const r = await fetch(SB_URL + "/rest/v1/funil_whats?on_conflict=chat_id", {
           method: "POST",
@@ -1116,7 +1147,7 @@ Deno.serve(async (req) => {
       }
       let vigia: unknown = null;
       try { vigia = await vigiar(arr.map((c: any, i: number) => (i === 0 ? { ...c, canal: canalDaBia } : c)), foraS); } catch (e) { vigia = { erro: String((e as Error).message || e).slice(0, 200) }; }
-      return json({ ok: true, conversas: arr.length, assumidas_pela_equipe: assumidas, devolvidas_para_bia: devolvidas, presenciais_automaticos: presenciais, vigia });
+      return json({ ok: true, conversas: arr.length, assumidas_pela_equipe: assumidas, devolvidas_para_bia: devolvidas, presenciais_automaticos: presenciais, leads_voltaram: voltaram, vigia });
     } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "gastos_meta") {
