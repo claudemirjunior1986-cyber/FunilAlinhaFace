@@ -992,11 +992,17 @@ async function perguntarIA(ctx: string, prompt: string): Promise<string> {
 // ---------- comercial: confere se a conversa/telefone é de um paciente dele ----------
 const ACOES_COMERCIAL = ["mensagens", "enviar", "assumir", "devolver", "iniciar"];
 async function podeComercial(auth: string, p: any): Promise<boolean> {
-  if (!ACOES_COMERCIAL.includes(p.acao)) return false;
-  const r = p.acao === "iniciar"
-    ? await rest(auth, "rpc/comercial_pode_tel", { method: "POST", body: JSON.stringify({ p_tel: String(p.telefone || "") }) })
-    : await rest(auth, "rpc/comercial_pode_chat", { method: "POST", body: JSON.stringify({ p_chat: String(p.chatId || "") }) });
-  return r.ok && (await r.json()) === true;
+  // comercial (Joaquim) e secretária (Jéssica Vidal): só conversas dos pacientes que cada um enxerga no funil
+  const acoes = [...ACOES_COMERCIAL, "arquivo"];
+  if (!acoes.includes(p.acao)) return false;
+  for (const quem of ["comercial", "secretaria"]) {
+    if (quem === "comercial" && p.acao === "arquivo") continue;
+    const r = p.acao === "iniciar"
+      ? await rest(auth, `rpc/${quem}_pode_tel`, { method: "POST", body: JSON.stringify({ p_tel: String(p.telefone || "") }) })
+      : await rest(auth, `rpc/${quem}_pode_chat`, { method: "POST", body: JSON.stringify({ p_chat: String(p.chatId || "") }) });
+    if (r.ok && (await r.json()) === true) return true;
+  }
+  return false;
 }
 
 Deno.serve(async (req) => {

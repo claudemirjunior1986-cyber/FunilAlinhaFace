@@ -215,7 +215,7 @@ function copiar(){
 }
 
 (async()=>{
-  await FUNIL.exigir(["admin"]);
+  await FUNIL.exigir(["admin","secretaria"]);
   const am=new Date(Date.now()+864e5);
   $("fData").value=`${am.getFullYear()}-${p2(am.getMonth()+1)}-${p2(am.getDate())}`;
   $("form").hidden=false; $("stage").hidden=false;

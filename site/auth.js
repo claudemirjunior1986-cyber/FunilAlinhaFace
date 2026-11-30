@@ -26,7 +26,7 @@
     if(!p){ location.replace("index.html"); return new Promise(()=>{}); }
     if(!p.papel){ location.replace("index.html?semacesso=1"); return new Promise(()=>{}); }
     if(papeisAceitos && !papeisAceitos.includes(p.papel)){
-      location.replace(p.papel === "admin" || p.papel === "equipe" ? "painel.html" : p.papel === "comercial" ? "comercial.html" : "medico.html");
+      location.replace(p.papel === "admin" || p.papel === "equipe" || p.papel === "secretaria" ? "painel.html" : p.papel === "comercial" ? "comercial.html" : "medico.html");
       return new Promise(()=>{});
     }
     return p;

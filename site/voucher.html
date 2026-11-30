@@ -139,7 +139,7 @@
   </div>
   <div class="card parc" id="parcAdm" hidden>
     <h2>Clínicas parceiras</h2>
-    <div class="aviso" style="margin-top:0">Só você (administrador) vê esta parte. Desmarque "Ativa" para tirar uma clínica da lista sem apagar o histórico.</div>
+    <div class="aviso" style="margin-top:0">Só a administração e a secretaria veem esta parte. Desmarque "Ativa" para tirar uma clínica da lista sem apagar o histórico.</div>
     <div class="lst" id="parcLista"></div>
     <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
       <button class="btn btn-sm" id="parcNova" type="button">+ Nova clínica</button>
@@ -367,8 +367,8 @@ function ligar(){
 }
 
 (async ()=>{
-  const eu = await FUNIL.exigir(["admin","equipe"]);
-  ehAdmin = eu && eu.papel === "admin";
+  const eu = await FUNIL.exigir(["admin","equipe","secretaria"]);
+  ehAdmin = eu && (eu.papel === "admin" || eu.papel === "secretaria");   // secretária também cuida das parceiras e envia pela Bia
   if(!ehAdmin) $("#bEnviar").remove(); // a secretária baixa a imagem e manda pelo WhatsApp dela
   if(!id){
     avulso = true;

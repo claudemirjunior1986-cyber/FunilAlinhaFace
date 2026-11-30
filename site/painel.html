@@ -801,8 +801,9 @@ const DOWNLOADS_NAVEGADOR = {
 const DEMO = (()=>{ try{ return localStorage.getItem("funilDemo") === "1"; }catch(e){ return false; } })();
 let CIRURGIOES = [];   // [{email, nome}] — vem da tabela perfis
 let EQUIPE = "";      // e-mail do cirurgião quando quem entrou é a equipe dele
+let SEC = false;     // secretária da Alinha Face (papel "secretaria")
 async function conectar(){
-  const eu = await FUNIL.exigir(["admin","equipe"]);
+  const eu = await FUNIL.exigir(["admin","equipe","secretaria"]);
   $("#quem").textContent = eu.nome;
   // equipe do cirurgião (secretária/assistente): mesmo painel, só os pacientes daquele cirurgião (o banco já filtra)
   EQUIPE = eu.papel === "equipe" ? String(eu.equipe_de||"").toLowerCase() : "";
@@ -810,6 +811,16 @@ async function conectar(){
     document.body.classList.add("modo-equipe");
     ["viewWhats","viewAg","viewGus","viewAfo","btnComercial","btnAnaliseIA","btnImport","btnDemo"].forEach(id=>{ const b = document.getElementById(id); if(b) b.hidden = true; });
     const sub = document.querySelector(".brand .sub"); if(sub) sub.textContent = "Equipe do cirurgião · " + (eu.nome||"");
+  }
+  // secretária da Alinha Face (Jéssica Vidal): casos de exames pedidos em diante, de todos os cirurgiões (o banco já filtra)
+  SEC = eu.papel === "secretaria";
+  if(SEC){
+    document.body.classList.add("modo-secretaria");
+    ["viewNovos","viewGus","viewAfo","viewRel","btnComercial","btnAnaliseIA","btnImport","btnDemo","btnNew","btnExport"].forEach(id=>{ const b = document.getElementById(id); if(b) b.hidden = true; });
+    const sub = document.querySelector(".brand .sub"); if(sub) sub.textContent = "Secretaria · " + (eu.nome||"") + " · exames, vouchers, autorizações e cirurgias";
+    if(!["exames","cir","cal","ag","whats","hoje","board","table"].includes(modo)) modo = "exames";
+    try{ if(!localStorage.getItem("funil_modo_sec")){ localStorage.setItem("funil_modo_sec","1"); modo = "exames"; } }catch(e){}
+    trocarModo(modo);
   }
   FUNIL._nome = eu.nome; FUNIL._email = eu.email;
   $("#btnSair").addEventListener("click", FUNIL.sair);
@@ -842,7 +853,7 @@ async function conectar(){
   $("#statusDot").classList.remove("off");
   if(!EQUIPE) waIniciar();
   rcIniciar(eu);
-  if(!EQUIPE) alIniciar();
+  if(!EQUIPE && !SEC) alIniciar();
   DB.collection("encaminhamentos").onSnapshot(snap=>{
     encaminhamentos = new Map(snap.docs.map(d=>[d.id, Object.assign({id:d.id}, d.data())]));
     render();
