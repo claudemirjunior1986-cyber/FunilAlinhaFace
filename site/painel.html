@@ -3086,12 +3086,31 @@ function abrirDrawer(id, pre){
   const hist = (p.historico||[]).slice().reverse();
   if(hist.length){
     const ul = el("div","hist");
-    hist.forEach(h=>{ const li = el("div","hist-item"); li.append(el("span","hist-d",dataBR(h.data)), el("span",null,h.texto)); ul.appendChild(li); });
+    hist.forEach(h=>{ const li = el("div","hist-item"); li.append(el("span","hist-d",dataBR(h.data)), el("span",null,h.texto + (h.por ? " · por " + h.por : ""))); ul.appendChild(li); });
     fs6.appendChild(ul);
   }else{
     fs6.appendChild(el("div","hint","Nenhum contato registrado ainda. Cada \"Feito\" da aba Rotina do dia entra aqui com a data."));
   }
   b.appendChild(fs6);
+
+  // quem alterou o quê (auditoria: cada mudança de data, etapa, exame, cobrança… com o nome de quem fez)
+  if(id && FUNIL.sb){
+    const fsA = el("fieldset"); fsA.append(el("div","legend","Quem alterou"));
+    const boxA = el("div","hist"); boxA.appendChild(el("div","hint","Carregando…")); fsA.appendChild(boxA); b.appendChild(fsA);
+    const NOMES = {etapa:"Etapa",nome:"Nome",telefone:"Telefone",cirurgiao:"Cirurgião",dataConsulta:"Data da consulta",horaConsulta:"Horário da consulta",modalidade:"Modalidade",local:"Local",
+      examesPedidosEm:"Exames pedidos em",dataExames:"Data dos exames",exameAgendadoPara:"Exame agendado para",exameRealizadoEm:"Exame feito em",resultadoEntregueEm:"Resultado entregue em",
+      proximaAcao:"Próxima ação (cobrança)",dataProximaAcao:"Data da próxima ação",voucherEmitido:"Voucher emitido",voucherParceiro:"Clínica do voucher",voucherStatus:"Situação do voucher",
+      dataProposta:"Proposta enviada em",valorProposta:"Valor da proposta",convenio:"Convênio",nomeConvenio:"Plano",dataCirurgia:"Data da cirurgia",hospital:"Hospital",empresaOpme:"Empresa OPME",pagamento:"Pagamento",tratamento:"Tratamento","ficha criada":"Ficha criada"};
+    FUNIL.sb.from("funil_auditoria").select("em,por,campo,de,para").eq("paciente_id", id).order("em",{ascending:false}).limit(40).then(({data})=>{
+      boxA.textContent = "";
+      if(!data || !data.length){ boxA.appendChild(el("div","hint","Sem alterações registradas desde 30/11/2026.")); return; }
+      data.forEach(a=>{ const li = el("div","hist-item");
+        const quando = new Date(a.em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+        const v = x => x ? (/^\d{4}-\d{2}-\d{2}$/.test(x) ? dataBR(x) : x) : "vazio";
+        li.append(el("span","hist-d",quando), el("span",null,(NOMES[a.campo]||a.campo) + (a.campo==="ficha criada" ? "" : ": " + v(a.de) + " → " + v(a.para)) + " · por " + a.por));
+        boxA.appendChild(li); });
+    });
+  }
 
   const al = alertasDe(p);
   if(al.length){

@@ -288,7 +288,7 @@ async function processarAvisos() {
 // ---------- vigia: canal do WhatsApp, Bia sem responder, frases da Bia que podem estar erradas ----------
 const SRK = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const dbs = (path: string, init: RequestInit = {}) => fetch(SB_URL + "/rest/v1/" + path, {
-  ...init, headers: { apikey: SRK(), Authorization: "Bearer " + SRK(), "Content-Type": "application/json", ...(init.headers || {}) },
+  ...init, headers: { apikey: SRK(), Authorization: "Bearer " + SRK(), "Content-Type": "application/json", "x-origem": "Sistema do WhatsApp (Bia)", ...(init.headers || {}) },
 });
 async function rpc(nome: string, args: Record<string, unknown>) {
   const r = await dbs("rpc/" + nome, { method: "POST", body: JSON.stringify(args) });
@@ -1117,7 +1117,7 @@ Deno.serve(async (req) => {
       let voltaram = 0;
       try {
         const REVOLTA = /acabei de preencher|quero saber mais|tenho interesse|gostaria de (saber mais|agendar|uma avalia)|oportunidade do 13|vi (o|seu) an[uú]ncio/i;
-        const hdrV = { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json" };
+        const hdrV = { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json", "x-origem": "Sistema do WhatsApp (lead voltou)" };
         const hojeV = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
         const cand = arr.filter((c: any) => c.tel8 && !foraS.has(c.tel8) && c.ultima_em && Date.now() - Date.parse(c.ultima_em) < 6 * 60000
           && c.criado_em && Date.now() - Date.parse(c.criado_em) > 2 * 86400000).slice(0, 8);

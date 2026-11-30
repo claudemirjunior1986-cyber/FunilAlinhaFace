@@ -183,8 +183,10 @@ function isoSP(d: string, h: string, somaMin = 0) {
   const x = new Date(`${d}T${(h || "09:00").slice(0, 5)}:00-03:00`);
   return new Date(x.getTime() + somaMin * 60000).toISOString();
 }
+// origem das alterações nas fichas (auditoria 058): vai no cabeçalho x-origem (só ASCII)
+let ORIGEM = "Bia (WhatsApp)";
 const dbg = (path: string, init: RequestInit = {}) => fetch(`${SB_URL}/rest/v1/${path}`, {
-  ...init, headers: { apikey: SR, Authorization: `Bearer ${SR}`, "Content-Type": "application/json", ...(init.headers || {}) },
+  ...init, headers: { apikey: SR, Authorization: `Bearer ${SR}`, "Content-Type": "application/json", "x-origem": ORIGEM, ...(init.headers || {}) },
 });
 const semAc2 = (s: string) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 function histAdd(d: any, texto: string) {
@@ -513,6 +515,7 @@ Deno.serve(async (req) => {
     } catch { /* segue sem */ }
   }
   let acao = semAcento(p.acao || (p.hora ? "agendar" : "horarios"));
+  ORIGEM = /^google/.test(acao) ? "Agenda Google do Dr. Gustavo" : acao === "presencial_auto" ? "Sistema (presencial automatico)" : "Bia (WhatsApp)";
   const est = uf(p.estado || p.uf || p.cidade || "");
   const mod = modalidade(p.modalidade || "");
   // a intenção de agendar também serve para DESMARCAR (cancelar = "sim")
