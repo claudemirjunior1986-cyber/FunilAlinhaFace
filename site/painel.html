@@ -816,7 +816,7 @@ async function conectar(){
   SEC = eu.papel === "secretaria";
   if(SEC){
     document.body.classList.add("modo-secretaria");
-    ["viewNovos","viewGus","viewAfo","viewRel","btnComercial","btnAnaliseIA","btnImport","btnDemo","btnNew","btnExport"].forEach(id=>{ const b = document.getElementById(id); if(b) b.hidden = true; });
+    ["viewNovos","viewGus","viewAfo","viewRel","btnComercial","btnImport","btnDemo","btnNew","btnExport"].forEach(id=>{ const b = document.getElementById(id); if(b) b.hidden = true; });
     const sub = document.querySelector(".brand .sub"); if(sub) sub.textContent = "Secretaria · " + (eu.nome||"") + " · exames, vouchers, autorizações e cirurgias";
     if(!["exames","cir","cal","ag","whats","hoje","board","table"].includes(modo)) modo = "exames";
     try{ if(!localStorage.getItem("funil_modo_sec")){ localStorage.setItem("funil_modo_sec","1"); modo = "exames"; } }catch(e){}

@@ -1189,7 +1189,9 @@ Deno.serve(async (req) => {
     const adm = await rest(auth, "rpc/eh_admin", { method: "POST", body: "{}" });
     if (!adm.ok || (await adm.json()) !== true) {
       // comercial (Joaquim): só a conversa de um paciente que ele já enxerga no funil
-      if (!(await podeComercial(auth, p))) return json({ erro: "só administradores" }, 403);
+      // secretária (Jéssica Vidal): também usa a Análise da IA
+      const secIA = p.acao === "analise_ia" && await rest(auth, "rpc/eh_secretaria", { method: "POST", body: "{}" }).then(async (r) => r.ok && (await r.json()) === true).catch(() => false);
+      if (!secIA && !(await podeComercial(auth, p))) return json({ erro: "só administradores" }, 403);
       auth = "Bearer " + SRK();
       SB_KEY = SRK();
     }
