@@ -258,6 +258,8 @@ async function googleSync(p: any) {
       }
       // ligado a outro evento? não mexe (evita duas consultas brigando pela mesma ficha)
       // ligada a outro evento que ainda existe? não mexe. Se o outro sumiu, foi remarcação: liga neste.
+      // evento que já passou nunca é ligado a uma ficha (caso Thays 30/11: uma consulta antiga voltou a ser "a consulta" da ficha)
+      if (f && q.data < hoje) continue;
       if (f && f.dados.googleEventId && f.dados.googleEventId !== ev.id && idsRecebidos.has(f.dados.googleEventId)) { out.avisos.push(`ficha ${f.id} já ligada a outro evento`); continue; }
       if (!f) {
         if (q.data < hoje) continue;                    // não importa o passado

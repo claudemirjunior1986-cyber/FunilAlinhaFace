@@ -269,3 +269,4 @@ Outros ajustes feitos na Bia:
 - 26/11/2026: on-line de SP passa a 80% Victor / 20% Afonso (Gustavo fora); contagem desde 26/11.
 - 27/11/2026: GPT Maker tempo de resposta 5s→30s (junta mensagens seguidas); regra 'não perguntar dia/horário já dito'; Implantes: quiz com 4 perguntas, sem cidade/estado (campanha só BA), aceita número sem confirmar; agendamento oferece presencial em Salvador ou on-line.
 - 30/11/2026: lead que VOLTOU (quiz/anúncio de novo após 2+ dias): Bia agradece e retoma de onde parou; whats/sincronizar marca a ficha (voltouEm, histórico, próxima ação hoje, perdido→triagem).
+- 30/11/2026: sync Google não liga mais evento passado a ficha (caso Thays); painel compara com a versão do banco antes de salvar.

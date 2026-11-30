@@ -3102,7 +3102,7 @@ function abrirDrawer(id, pre){
 
   const f = el("footer");
   const save = el("button","btn btn-primary","Salvar");
-  save.addEventListener("click",()=>{
+  save.addEventListener("click", async ()=>{
     const nome = $("#f_nome").value.trim();
     if(!nome){ $("#f_nome").focus(); toast("O nome do paciente é obrigatório."); return; }
     const antes = p.etapa;
@@ -3128,7 +3128,9 @@ function abrirDrawer(id, pre){
       toast("Consulta presencial precisa do endereço: escolha em Local."); $("#f_local").focus(); return;
     }
     // alguém salvou esta ficha depois que você abriu? fica o que a outra pessoa mudou e entra só o que VOCÊ mudou
-    const atual = editandoId ? pacientes.get(editandoId) : null;
+    // pega a versão que está AGORA no banco (a lista da tela pode estar velha se o computador ficou parado)
+    let atual = editandoId ? pacientes.get(editandoId) : null;
+    if(editandoId && FUNIL.sb){ try{ const fr = await FUNIL.sb.from("funil_pacientes").select("dados").eq("id", editandoId).maybeSingle(); if(fr.data && fr.data.dados) atual = fr.data.dados; }catch(e){} }
     if(atual && atual.atualizadoEm && atual.atualizadoEm !== snap.atualizadoEm){
       for(const k of Object.keys(atual)) if(!(k in FORM)) p[k] = atual[k];
       for(const k of Object.keys(FORM)) if(String(FORM[k] ?? "") === String(snap[k] ?? "") && k in atual) FORM[k] = atual[k];
