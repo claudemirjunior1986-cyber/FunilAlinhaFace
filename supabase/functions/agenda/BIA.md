@@ -270,3 +270,9 @@ Outros ajustes feitos na Bia:
 - 27/11/2026: GPT Maker tempo de resposta 5s→30s (junta mensagens seguidas); regra 'não perguntar dia/horário já dito'; Implantes: quiz com 4 perguntas, sem cidade/estado (campanha só BA), aceita número sem confirmar; agendamento oferece presencial em Salvador ou on-line.
 - 30/11/2026: lead que VOLTOU (quiz/anúncio de novo após 2+ dias): Bia agradece e retoma de onde parou; whats/sincronizar marca a ficha (voltouEm, histórico, próxima ação hoje, perdido→triagem).
 - 30/11/2026: sync Google não liga mais evento passado a ficha (caso Thays); painel compara com a versão do banco antes de salvar.
+
+## 01/12/2026 — Bia migrada do GPT Maker para o IA365
+- Agente "Bia" no IA365 (app.ia365.com.br): comportamento + 14 treinamentos do GPT Maker (docs/bia_ia365_prompt.txt e docs/bia_treinamentos.txt). Exemplos e regras antigas do Oraldo removidos a pedido do Claudemir. Encerramento automático, follow-up e volta automática do humano desligados. Modelo DeepSeek V4 Pro (Claude recusado: servidor sem chave Anthropic). Delay 15 s.
+- Intenções "Consultar horários" e "Agendar consulta…" chamam a função agenda com x-agenda-token (funcionando).
+- Função whats: envios (avisos, lembretes, régua, painel, voucher) pela API de Disparo do IA365 (segredo IA365_API_KEY). Ler conversas, assumir/devolver e sincronizar ainda dependem de API de leitura do IA365 (não existe).
+- 9 avisos de 01/12 10h50–13h44 (GPT Maker já desconectado) reenviados pelo IA365.
