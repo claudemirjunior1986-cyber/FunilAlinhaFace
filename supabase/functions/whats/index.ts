@@ -1,4 +1,6 @@
-// Função "whats": ponte entre o painel e o GPT Maker (WhatsApp da Bia).
+// Função "whats": ponte entre o painel e o WhatsApp da Bia.
+// 01/12/2026: envios (avisos, lembretes, régua, painel, voucher) passaram para o IA365 (segredo IA365_API_KEY).
+// O que ainda usa o GPT Maker (ler conversas, assumir/devolver, sincronizar) para de funcionar até o IA365 ter API para isso.
 // A chave do GPT Maker fica guardada como segredo GPTMAKER_TOKEN no Supabase,
 // nunca no site. Só administradores (tabela perfis) podem usar; o comercial usa mensagens/enviar/assumir/
 // devolver/iniciar apenas nas conversas dos pacientes dele (034_comercial_whatsapp.sql).
@@ -48,6 +50,25 @@ async function gm(path: string, init: RequestInit = {}) {
   if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (corpo?.error || String(txt).slice(0, 200)));
   return corpo;
 }
+
+// ---------- IA365 (desde 01/12/2026 a Bia roda no IA365; o GPT Maker foi encerrado) ----------
+// Envio pela "API de Disparo" do agente. A chave fica no segredo IA365_API_KEY do Supabase.
+// A mensagem entra no histórico da Bia (ela sabe o que foi enviado). Ler conversas e assumir/devolver
+// ainda não existem na API do IA365: isso se faz na própria plataforma ("Ver conversas").
+const IA365_URL = "https://app.ia365.com.br/api/v1/agents/f31c4c00-a7ac-4bd7-834d-944bbbad912c/messages";
+const telBR = (t: unknown) => { let x = String(t || "").replace(/\D/g, ""); if (x.length === 10 || x.length === 11) x = "55" + x; return x; };
+async function ia365(tel: string, corpo: Record<string, unknown>) {
+  const k = Deno.env.get("IA365_API_KEY");
+  if (!k) throw new Error("sem_chave");
+  const to = telBR(tel);
+  if (to.length < 12) throw new Error("telefone inválido");
+  const r = await fetch(IA365_URL, { method: "POST", headers: { "x-api-key": k, "Content-Type": "application/json" },
+    body: JSON.stringify({ to, ...corpo }) });
+  const txt = await r.text();
+  if (!r.ok) throw new Error("IA365 " + r.status + ": " + txt.slice(0, 200));
+  try { return txt ? JSON.parse(txt) : null; } catch { return txt; }
+}
+const ia365Texto = (tel: string, texto: string) => ia365(tel, { type: "text", text: texto.slice(0, 4000) });
 
 // chamadas ao banco com o login de quem pediu (as regras de acesso valem normalmente)
 function rest(auth: string, path: string, init: RequestInit = {}) {
@@ -214,11 +235,6 @@ async function processarAvisos() {
     : String(a.tipo || "").startsWith("lembrete") || String(a.tipo || "").startsWith("dados_exame") || String(a.tipo || "").startsWith("regua_") || a.tipo === "presencial" || a.tipo === "confirmacao_paciente" ? a.tipo : (a.tipo === "cancelada" ? "c" : "m");
   for (const a of fila) ultimo.set(a.paciente_id + "|" + a.email + "|" + classe(a), a);
   let enviados = 0;
-  const canalDe = async () => {
-    const lista = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=5`);
-    return (Array.isArray(lista) ? lista : []).map((c: any) => c.channelId).find(Boolean);
-  };
-  let canal: string | undefined;
   for (const a of fila) {
     const lembrete = String(a.tipo || "").startsWith("lembrete") || String(a.tipo || "").startsWith("dados_exame") || String(a.tipo || "").startsWith("regua_") || a.tipo === "presencial" || a.tipo === "alerta";   // sem minuto de espera
     const doPaciente = a.tipo === "lembrete_paciente" || a.tipo === "lembrete_24h" || a.tipo === "confirmacao_paciente" || a.tipo === "dados_exame" || String(a.tipo || "").startsWith("regua_");   // não tira a conversa da Bia
@@ -235,48 +251,19 @@ async function processarAvisos() {
       continue;
     }
     try {
-      let tel = String(a.telefone || "").replace(/\D/g, "");
-      if (tel.length === 10 || tel.length === 11) tel = "55" + tel;
+      const tel = telBR(a.telefone);
       const t8 = tel.slice(-8);
+      await ia365Texto(tel, String(a.texto || ""));
       const cw = await db("funil_whats?select=chat_id&tel8=eq." + t8 + "&limit=1");
-      let chatId: string | null = cw.ok ? ((await cw.json())[0]?.chat_id || null) : null;
-      if (chatId) {
-        // lembrete ao paciente: a Bia continua atendendo a conversa
-        if (!doPaciente) { try { await gm(`/chat/${encodeURIComponent(chatId)}/start-human`, { method: "PUT" }); } catch { /* já estava com a equipe */ } }
-        // pesquisa de opinião: se a equipe já perguntou como foi a consulta, não pergunta de novo — manda só o link
-        if (a.tipo === "regua_opiniao") {
-          try {
-            const desde = new Date(Date.now() - 4 * 86400000).toISOString();
-            const ms = (await gm(`/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=30`) || []).map(mensagem).filter(Boolean);
-            const jaPerguntou = ms.some((m: any) => m.de === "equipe" && String(m.em) > desde
-              && /(achou|foi|correu|gostou).{0,25}(consulta|avalia)|(consulta|avalia).{0,25}(achou|foi|gostou)/i.test(String(m.texto || "")));
-            if (jaPerguntou) {
-              const ini = (String(a.texto).match(/^Oi[^!]*!/) || ["Oi!"])[0];
-              a.texto = ini + " Se puder, deixe sua opinião sobre a consulta no Google, leva 1 minuto e ajuda muito outros pacientes: " + LINK_AVALIACAO + " 💙";
-            }
-          } catch { /* manda o texto normal */ }
-        }
-        await gm(`/chat/${encodeURIComponent(chatId)}/send-message`, { method: "POST", body: JSON.stringify({ message: a.texto }) });
-      } else {
-        canal = canal || await canalDe();
-        if (!canal) throw new Error("não achei o canal da Bia");
-        await gm(`/channel/${encodeURIComponent(canal)}/start-conversation`, { method: "POST", body: JSON.stringify({ phone: tel, message: a.texto }) });
-        // a Bia não deve responder o cirurgião: põe a conversa nova com a equipe
-        for (let t = 0; t < 4 && !chatId; t++) {
-          await espera(1500);
-          const novos = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=20`);
-          chatId = (Array.isArray(novos) ? novos : []).find((c: any) => so8(c.whatsappPhone) === t8)?.id || null;
-        }
-        if (chatId && !doPaciente) { try { await gm(`/chat/${encodeURIComponent(chatId)}/start-human`, { method: "PUT" }); } catch { /* ok */ } }
-      }
+      const chatId: string | null = cw.ok ? ((await cw.json())[0]?.chat_id || null) : null;
       if (chatId) {
         await db("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" },
           body: JSON.stringify({ chat_id: chatId, texto: a.texto.slice(0, 2000), por: "avisos@alinhaface", por_nome: String(a.tipo || "").startsWith("lembrete") ? "Lembrete automático" : "Aviso automático" }) });
-        if (!doPaciente) await db("funil_whats?chat_id=eq." + encodeURIComponent(chatId), { method: "PATCH", body: JSON.stringify({ humano: true }) });
       }
       await db("funil_avisos_medico?id=eq." + a.id, { method: "PATCH", body: JSON.stringify({ situacao: "enviado", enviado_em: new Date().toISOString() }) });
       enviados++;
     } catch (e) {
+      if (String((e as Error).message) === "sem_chave") return { ok: false, erro: "falta o segredo IA365_API_KEY", enviados };   // não gasta tentativas
       const n = (a.tentativas || 0) + 1;
       await db("funil_avisos_medico?id=eq." + a.id, { method: "PATCH",
         body: JSON.stringify({ tentativas: n, erro: String((e as Error).message || e).slice(0, 300), situacao: n >= 5 ? "erro" : "fila" }) });
@@ -1005,6 +992,14 @@ async function podeComercial(auth: string, p: any): Promise<boolean> {
   return false;
 }
 
+async function telDoChat(auth: string, chatId: string) {
+  const r = await rest(auth, "funil_whats?select=telefone,tel8&chat_id=eq." + encodeURIComponent(chatId) + "&limit=1");
+  const l = r.ok ? (await r.json())[0] : null;
+  const t = telBR(l?.telefone);
+  if (t.length < 12) throw new Error("não achei o telefone desta conversa");
+  return t;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "use POST" }, 405);
@@ -1236,8 +1231,7 @@ Deno.serve(async (req) => {
         if (!p.chatId || !texto) return json({ erro: "falta conversa ou texto" }, 400);
         if (texto.length > 4000) return json({ erro: "mensagem longa demais" }, 400);
         const id = encodeURIComponent(p.chatId);
-        try { await gm(`/chat/${id}/start-human`, { method: "PUT" }); } catch { /* já estava com a equipe */ }
-        await gm(`/chat/${id}/send-message`, { method: "POST", body: JSON.stringify({ message: texto }) });
+        await ia365Texto(await telDoChat(auth, p.chatId), texto);
         await registrarEnvio(auth, p.chatId, texto, eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
           method: "PATCH",
@@ -1254,13 +1248,11 @@ Deno.serve(async (req) => {
         if (!url.startsWith(SB_URL + "/storage/v1/object/sign/envios/")) return json({ erro: "arquivo fora do lugar permitido" }, 400);
         const id = encodeURIComponent(p.chatId);
         const legenda = String(p.legenda || "").trim().slice(0, 1000);
-        try { await gm(`/chat/${id}/start-human`, { method: "PUT" }); } catch { /* já estava com a equipe */ }
+        const telA = await telDoChat(auth, p.chatId);
         if (p.tipo === "documento") {
-          await gm(`/chat/${id}/send-message`, { method: "POST", body: JSON.stringify({
-            document: url, documentName: String(p.nome || "documento.pdf").slice(0, 120), documentMimetype: String(p.mime || "application/pdf") }) });
-          if (legenda) await gm(`/chat/${id}/send-message`, { method: "POST", body: JSON.stringify({ message: legenda }) });
+          await ia365(telA, { type: "document", mediaUrl: url, fileName: String(p.nome || "documento.pdf").slice(0, 120), caption: legenda || undefined });
         } else {
-          await gm(`/chat/${id}/send-message`, { method: "POST", body: JSON.stringify({ image: url, message: legenda }) });
+          await ia365(telA, { type: "image", mediaUrl: url, caption: legenda || undefined });
         }
         await registrarEnvio(auth, p.chatId, legenda || String(p.nome || "arquivo"), eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
@@ -1277,20 +1269,9 @@ Deno.serve(async (req) => {
         const texto = String(p.texto || "").trim();
         if (tel.length === 10 || tel.length === 11) tel = "55" + tel;
         if (tel.length < 12 || !texto) return json({ erro: "falta telefone ou mensagem" }, 400);
-        // canal da Bia: o mesmo das conversas existentes
-        const lista = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=5`);
-        const canal = (Array.isArray(lista) ? lista : []).map((c: any) => c.channelId).find(Boolean);
-        if (!canal) return json({ erro: "não achei o canal da Bia" }, 502);
-        await gm(`/channel/${encodeURIComponent(canal)}/start-conversation`, { method: "POST", body: JSON.stringify({ phone: tel, message: texto }) });
-        // traz a conversa nova para a lista do site
-        let chatId: string | null = null;
-        for (let tent = 0; tent < 4 && !chatId; tent++) {
-          if (tent) await new Promise((r) => setTimeout(r, 1500));
-          const novos = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=20`);
-          const arr = Array.isArray(novos) ? novos : [];
-          await gravarChats(auth, arr.filter((c: any) => !c.isGroup && c.channelId && c.agentId !== AGENTE_RESUMO).map(linhaDoChat));
-          chatId = arr.find((c: any) => so8(c.whatsappPhone) === tel.slice(-8))?.id || null;
-        }
+        await ia365Texto(tel, texto);
+        const cw = await rest(auth, "funil_whats?select=chat_id&tel8=eq." + tel.slice(-8) + "&limit=1");
+        const chatId: string | null = cw.ok ? ((await cw.json())[0]?.chat_id || null) : null;
         if (chatId) await registrarEnvio(auth, chatId, texto, eu.email);
         return json({ ok: true, chatId });
       }
