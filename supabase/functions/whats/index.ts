@@ -172,6 +172,21 @@ async function claude(system: string, prompt: string, max = 2500): Promise<strin
   return (Array.isArray(j?.content) ? j.content : []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("").trim();
 }
 
+// resposta estruturada (JSON garantido) via ferramenta obrigatória
+async function claudeJSON(system: string, prompt: string, schema: Record<string, unknown>, max = 12000): Promise<any> {
+  const k = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!k) throw new Error("falta o segredo ANTHROPIC_API_KEY");
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({ model: CLAUDE_MODELO, max_tokens: max, system, messages: [{ role: "user", content: prompt }],
+      tools: [{ name: "registrar", description: "Registra o resultado.", input_schema: schema }], tool_choice: { type: "tool", name: "registrar" } }),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Claude " + r.status + ": " + String(j?.error?.message || "").slice(0, 200));
+  return (Array.isArray(j?.content) ? j.content : []).find((c: any) => c.type === "tool_use")?.input || {};
+}
+
 // chamadas ao banco com o login de quem pediu (as regras de acesso valem normalmente)
 function rest(auth: string, path: string, init: RequestInit = {}) {
   return fetch(SB_URL + "/rest/v1/" + path, {
@@ -1058,9 +1073,13 @@ async function auditoriaBia(p: any) {
   const fim = lista.length < tam || antigos === lista.length;
   if (!textos.length) return { ok: true, fonte, pagina, lidas: lista.length, analisadas: 0, achados: [], fim };
   const regras = await comportamentoBia();
-  const resp = await claude(SYS_AUDITORIA, "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"), 16000);
+  const ACH = { type: "object", properties: { conversa: { type: "string" }, categoria: { type: "string" }, o_que_aconteceu: { type: "string" }, trecho: { type: "string" }, como_deveria: { type: "string" } }, required: ["conversa", "categoria", "o_que_aconteceu", "como_deveria"] };
   let j: any = {};
-  try { j = JSON.parse(resp.slice(resp.indexOf("{"), resp.lastIndexOf("}") + 1)); } catch { j = { erro_json: resp.slice(-200) }; }
+  try {
+    j = await claudeJSON(SYS_AUDITORIA.replace(/Responda SÓ um JSON:[^]*?"boas":\["C5"\]\}\. /, "Registre os achados com a ferramenta. "),
+      "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"),
+      { type: "object", properties: { achados: { type: "array", items: ACH }, boas: { type: "array", items: { type: "string" } } }, required: ["achados"] }, 12000);
+  } catch (e) { j = { erro_json: String((e as Error).message).slice(0, 200) }; }
   return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, erro_json: j.erro_json || null, fim };
 }
 async function auditoriaResumo(achados: any[]) {
