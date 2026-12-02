@@ -1127,6 +1127,143 @@ async function auditoriaResumo(achados: any[]) {
     + "COMPORTAMENTO ATUAL:\n" + regras.slice(0, 20000) + "\n\nERROS ENCONTRADOS:\n" + txt, 8000);
 }
 
+// ================= 02/12/2026: webhook do IA365, retomada gentil de leads parados, auditoria semanal =================
+async function foraDoFunil(): Promise<Set<string>> {
+  const [pf, ig] = await Promise.all([
+    dbs("perfis?select=whatsapp&whatsapp=not.is.null").then((r) => r.ok ? r.json() : []),
+    dbs("funil_ignorados?select=id").then((r) => r.ok ? r.json() : []),
+  ]);
+  return new Set<string>([...pf.map((x: any) => so8(x.whatsapp)), ...ig.map((x: any) => String(x.id).replace(/^k/, ""))]);
+}
+async function hmacConfere(corpo: string, assinatura: string) {
+  const seg = Deno.env.get("IA365_WEBHOOK_SECRET");
+  if (!seg || !assinatura) return false;
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(seg), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(corpo)));
+  const hex = [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const b64 = btoa(String.fromCharCode(...sig));
+  const a = assinatura.trim().replace(/^sha256=/i, "");
+  return a.toLowerCase() === hex || a === b64;
+}
+// webhook: atualiza a conversa na hora (o gatilho do banco cria a ficha das conversas novas)
+async function webhookIA365(p: any) {
+  const c = p?.conversation || {};
+  if (!c.id) return { ok: true, ignorado: "sem conversa" };
+  const tel = digitos(c.phone || String(c.id).split("@")[0]);
+  const t8 = tel.slice(-8);
+  if (t8.length === 8 && (await foraDoFunil()).has(t8)) return { ok: true, ignorado: "equipe/ignorado" };
+  const linha: any = { chat_id: c.id, tel8: t8 || null, telefone: tel, humano: c.status === "human" || c.status === "waiting", atualizado_em: new Date().toISOString() };
+  if (c.name) linha.nome = c.name;
+  const m = p.message;
+  if (p.event === "message.created" && m) {
+    linha.ultima = String(m.text || (m.type && m.type !== "text" ? "[" + m.type + "]" : "")).replace(/\s+/g, " ").slice(0, 160);
+    linha.ultima_de = m.from === "customer" ? "user" : "assistant";
+    linha.ultima_em = m.at || new Date().toISOString();
+  }
+  const ex = await dbs("funil_whats?select=chat_id&chat_id=eq." + encodeURIComponent(c.id) + "&limit=1");
+  const existe = ex.ok && (await ex.json()).length > 0;
+  if (existe) {
+    await dbs("funil_whats?chat_id=eq." + encodeURIComponent(c.id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linha) });
+  } else {
+    linha.criado_em = new Date().toISOString();
+    await dbs("funil_whats", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linha) });
+  }
+  return { ok: true, conversa: c.id, nova: !existe };
+}
+
+// ---------- retomada gentil: leads que pararam de responder (sem forçar) ----------
+const SYS_RETOMADA = "Você é a Bia, da Alinha Face (avaliação cortesia com cirurgião bucomaxilofacial: ATM, ortognática, ronco, estética do rosto; e Alinha Implantes). "
+  + "Recebe uma conversa de WhatsApp que parou (P = paciente, B = Bia, E = equipe). Decida se vale mandar UMA mensagem de retomada e escreva-a. "
+  + "Regras: gentil, leve, sem pressão, sem urgência, sem 'última chance', sem prazo de cortesia, sem link, sem negrito. 1 ou 2 frases curtas, no máximo 1 emoji, chame pelo primeiro nome se souber. "
+  + "Continue EXATAMENTE de onde parou (ex.: se a Bia perguntou a cidade, retome isso; se ofereceu horários, ofereça ver novos horários; se o paciente perguntou algo e ficou sem resposta, responda primeiro). "
+  + "Termine com uma pergunta simples, fácil de responder. Não repita a mensagem anterior da Bia nem a apresentação. "
+  + "NÃO envie (enviar=false) se: o paciente recusou, disse que vai pensar/ver depois/outro momento, pediu para parar, já agendou ou foi encaminhado, a conversa é com médico/equipe/fornecedor, é assunto fora da clínica, número errado, ou a última mensagem foi da equipe. "
+  + "Chame OBRIGATORIAMENTE a ferramenta registrar.";
+async function reengajar(p: any) {
+  const agora = new Date();
+  const hSP = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(agora));
+  const dow = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(agora);
+  if (!p.forcar && (dow === "Sun" || hSP < 9 || hSP >= 19 || (dow === "Sat" && hSP >= 13))) return { ok: true, fora_do_horario: true };
+  const limite = Math.min(Number(p.limite) || 10, 20);
+  const ate = new Date(agora.getTime() - 20 * 3600e3).toISOString(), de = new Date(agora.getTime() - 8 * 86400e3).toISOString();
+  const r = await dbs(`funil_whats?select=chat_id,telefone,tel8,nome,ultima_de,ultima_em,humano,reengajes,reengaje_em&humano=eq.false&ultima_em=lt.${ate}&ultima_em=gt.${de}&order=ultima_em.desc&limit=120`);
+  const cands: any[] = r.ok ? await r.json() : [];
+  const fora = await foraDoFunil();
+  const out = { ok: true, avaliadas: 0, enviadas: 0, puladas: [] as string[] };
+  for (const w of cands) {
+    if (out.enviadas >= limite || out.avaliadas >= limite * 3) break;
+    const tel = digitos(w.telefone);
+    if (tel.length < 12 || tel.length > 13 || fora.has(so8(tel))) continue;
+    const n = Number(w.reengajes) || 0, ult = w.reengaje_em ? Date.parse(w.reengaje_em) : 0;
+    const conversaSeguiu = ult && Date.parse(w.ultima_em) > ult + 5 * 60e3;
+    if (!conversaSeguiu) {
+      if (n >= 2) continue;
+      if (n === 1 && agora.getTime() - ult < 48 * 3600e3) continue;
+    }
+    // ficha: só quem ainda não agendou
+    const fr = await dbs(`funil_pacientes?select=dados&dados->>telefone=like.*${so8(tel)}&order=atualizado_em.desc&limit=1`);
+    const fi = fr.ok ? (await fr.json())[0] : null;
+    const etapa = fi?.dados?.etapa || "";
+    if (fi && (String(fi.dados?.demo || "") === "true" || !["", "triagem", "lead"].includes(etapa))) continue;
+    out.avaliadas++;
+    let ms: any[] = [];
+    try { ms = (await gm(`/chat/${encodeURIComponent(w.chat_id)}/messages?page=1&pageSize=30`)).map(mensagem).filter(Boolean); } catch { continue; }
+    ms.sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
+    if (!ms.some((m: any) => m.de === "paciente")) continue;
+    if (ms.length && ms[ms.length - 1].de === "equipe") { out.puladas.push("equipe"); continue; }
+    const texto = linhasConversa(ms).slice(-4000);
+    let d: any = {};
+    try {
+      d = await claudeJSON(SYS_RETOMADA, "Nome no WhatsApp: " + (w.nome || "(sem nome)") + "\nRetomada nº " + ((conversaSeguiu ? 0 : n) + 1) + " (a 2ª, se houver, é 2 dias depois da 1ª; seja ainda mais leve).\n\nCONVERSA:\n" + texto,
+        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600);
+    } catch { continue; }
+    if (!d.enviar || !String(d.texto || "").trim()) { out.puladas.push(String(d.motivo || "não").slice(0, 60)); if (!d.enviar) await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ reengajes: 2, reengaje_em: agora.toISOString() }) }); continue; }
+    const msg = String(d.texto).replace(/\*/g, "").trim().slice(0, 600);
+    if (p.simular) { out.puladas.push("simulado: " + msg.slice(0, 80)); continue; }
+    try {
+      await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ reengajes: (conversaSeguiu ? 0 : n) + 1, reengaje_em: agora.toISOString(), ultima: msg.slice(0, 160), ultima_de: "assistant", ultima_em: agora.toISOString() }) });
+      await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w.chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada)" }) });
+      out.enviadas++;
+    } catch (e) { out.puladas.push("erro envio: " + String((e as Error).message).slice(0, 60)); }
+  }
+  return out;
+}
+
+// ---------- auditoria semanal automática (segunda de manhã): conversas dos últimos 7 dias ----------
+async function auditoriaSemanalPasso() {
+  const sem = (() => { const d = new Date(); const j = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return d.getUTCFullYear() + "-" + Math.ceil(((d.getTime() - j.getTime()) / 86400e3 + j.getUTCDay() + 1) / 7); })();
+  const cr = await dbs("funil_config?select=v&k=eq.auditoria_semanal");
+  let st: any = {};
+  try { st = JSON.parse((cr.ok ? (await cr.json())[0]?.v : "") || "{}"); } catch { st = {}; }
+  if (st.semana !== sem) st = { semana: sem, pagina: 1, achados: [], analisadas: 0, fim: false, enviado: false };
+  if (st.enviado) return { ok: true, ja_enviado: true };
+  if (!st.fim) {
+    const desde = new Date(Date.now() - 7 * 86400e3).toISOString();
+    const r: any = await auditoriaBia({ fonte: "ia365", pagina: st.pagina, tamanho: 10, desde });
+    st.analisadas += r.analisadas || 0;
+    st.achados.push(...(r.achados || []).map((a: any) => ({ c: a.categoria, o: String(a.o_que_aconteceu || "").slice(0, 200), i: String(a.como_deveria || "").slice(0, 200) })));
+    st.pagina++;
+    if (r.fim || st.pagina > 15) st.fim = true;
+  } else {
+    const txt = st.achados.map((a: any) => `- [${a.c}] ${a.o}`).join("\n").slice(0, 40000);
+    let resumo = "";
+    try {
+      resumo = st.achados.length ? await claude(SYS_TAREFAS, "Erros da Bia (assistente de WhatsApp da Alinha Face) encontrados nas conversas desta semana. Escreva uma mensagem de WhatsApp para o diretor, até 900 caracteres, sem markdown além de *negrito* simples: "
+        + "total de conversas lidas (" + st.analisadas + ") e de erros (" + st.achados.length + "), os 3 a 5 tipos que mais apareceram com 1 exemplo curto cada (sem nomes nem telefones) e, no fim, a frase: 'Peça ao Claude para aplicar as correções da auditoria semanal.'\n\nERROS:\n" + txt, 800)
+        : "";
+    } catch { resumo = ""; }
+    if (!resumo) resumo = `*Auditoria semanal da Bia*\nConversas lidas: ${st.analisadas}. Erros encontrados: ${st.achados.length}.` + (st.achados.length ? "\nPeça ao Claude para aplicar as correções da auditoria semanal." : " Nenhum erro relevante 👏");
+    const cf = await dbs("funil_config?select=v&k=eq.diretor_whatsapp");
+    const tel = cf.ok ? String((await cf.json())[0]?.v || "") : "";
+    if (tel) await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ email: "diretor", telefone: tel, tipo: "alerta", texto: resumo.slice(0, 1500) }) });
+    st.enviado = true;
+  }
+  await dbs("funil_config?on_conflict=k", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ k: "auditoria_semanal", v: JSON.stringify(st) }) });
+  return { ok: true, pagina: st.pagina, achados: st.achados.length, fim: st.fim, enviado: st.enviado };
+}
+
 // ---------- comercial: confere se a conversa/telefone é de um paciente dele ----------
 const ACOES_COMERCIAL = ["mensagens", "enviar", "assumir", "devolver", "iniciar"];
 async function podeComercial(auth: string, p: any): Promise<boolean> {
@@ -1161,6 +1298,18 @@ Deno.serve(async (req) => {
   const corpoTxt = await req.text();
   let p: any = {};
   try { p = corpoTxt ? JSON.parse(corpoTxt) : {}; } catch { /* corpo vazio */ }
+  // webhook do IA365 (assinado com IA365_WEBHOOK_SECRET)
+  const assin = req.headers.get("x-ia365-signature") || "";
+  if (assin) {
+    if (!(await hmacConfere(corpoTxt, assin))) return json({ erro: "assinatura inválida" }, 401);
+    try { return json(await webhookIA365(p)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  if (p.acao === "reengajar") {
+    try { return json(await reengajar({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  if (p.acao === "auditoria_semanal_passo") {
+    try { return json(await auditoriaSemanalPasso()); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "sincronizar") {
     // chamado pelo agendador a cada 2 min: traz as conversas recentes do GPT Maker para o site
     // (o gatilho do banco cria a ficha das conversas novas). Não recebe dados de fora.
@@ -1529,6 +1678,7 @@ Deno.serve(async (req) => {
       case "comercial": return json(await relatorioComercial());
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
       case "auditoria_bia": return json(await auditoriaBia(p));
+      case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
       case "reescrever_comportamento": return json({ ok: true, ...(await reescreverComportamento(String(p.licoes || ""), auth)) });
       case "auditoria_resumo": return json({ ok: true, texto: await auditoriaResumo(Array.isArray(p.achados) ? p.achados : []) });
