@@ -108,7 +108,9 @@ async function gm(path: string, init: RequestInit = {}) {
   let m: RegExpMatchArray | null;
   if (/^\/workspace\/[^/]+\/chats$/.test(u.pathname)) {
     if (q.get("query") || q.get("agentId")) return [];                       // conversas auxiliares do GPT Maker: não existem mais
-    return (await paginas("/conversations?status=all", pg, tam)).map(chatGM);
+    return (await paginas("/conversations?status=all", pg, tam))
+      .filter((c: any) => /@s\.whatsapp\.net$/.test(String(c.id || "")) || /^\d{12,13}$/.test(digitos(c.phone)))
+      .map(chatGM);
   }
   if ((m = u.pathname.match(/^\/chat\/([^/]+)\/messages$/))) {
     return (await paginas("/conversations/" + await idConv(decodeURIComponent(m[1])) + "/messages", pg, tam)).map(msgGM);
@@ -1359,8 +1361,18 @@ Deno.serve(async (req) => {
       case "mensagens": {
         if (!p.chatId) return json({ erro: "falta chatId" }, 400);
         const pg = Math.max(Number(p.pagina) || 1, 1);
-        const lista = await gm(`/chat/${encodeURIComponent(p.chatId)}/messages?page=${pg}&pageSize=50`);
-        const arr: any[] = (Array.isArray(lista) ? lista : []).map(mensagem).filter(Boolean);
+        // IA365 (desde 01/12) + histórico antigo do GPT Maker (conversas que vieram de lá), em ordem cronológica
+        let lista: any[] = [];
+        try { lista = await gm(`/chat/${encodeURIComponent(p.chatId)}/messages?page=${pg}&pageSize=50`); } catch { lista = []; }
+        let antigas: any[] = [];
+        if (!String(p.chatId).includes("@")) {
+          try { const v = await gmVelho(`/chat/${encodeURIComponent(p.chatId)}/messages?page=${pg}&pageSize=50`); antigas = Array.isArray(v) ? v : []; } catch { antigas = []; }
+        }
+        const vistos = new Set<string>();
+        const arr: any[] = [...antigas, ...(Array.isArray(lista) ? lista : [])].map(mensagem).filter(Boolean)
+          .filter((m: any) => { const k = String(m.de) + "|" + String(m.texto || "").trim().slice(0, 80) + "|" + String(m.em || "").slice(0, 16); if (vistos.has(k)) return false; vistos.add(k); return true; })
+          .sort((a: any, b: any) => String(a.em || "").localeCompare(String(b.em || "")));
+        lista = [...antigas, ...(Array.isArray(lista) ? lista : [])];
         // troca o nome do dono da chave pelo nome de quem enviou pelo site
         try {
           const ev = await rest(auth, "funil_whats_envios?select=texto,por_nome,em&order=em.desc&limit=300&chat_id=eq." + encodeURIComponent(p.chatId));
@@ -1374,7 +1386,7 @@ Deno.serve(async (req) => {
             if (i >= 0) { usados.add(i); m.quem = envios[i].por_nome; }
           }
         } catch { /* segue com o nome do GPT Maker */ }
-        return json({ ok: true, mensagens: arr, temMais: Array.isArray(lista) && lista.length >= 45 });
+        return json({ ok: true, mensagens: arr, temMais: lista.length >= 45 });
       }
       case "enviar": {
         const texto = String(p.texto || "").trim();
