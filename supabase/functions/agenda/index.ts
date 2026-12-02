@@ -492,6 +492,51 @@ function escolher(slots: { data: string; hora: string }[]) {
   return out;
 }
 
+// ================= Ficha do paciente para a Bia (intenção "Consultar ficha do paciente", 02/12/2026) =================
+// Só a ficha do próprio número que está conversando (telefone = {{user_id}} do IA365). Nunca de outro paciente.
+const ETAPA_BIA: Record<string, string> = {
+  triagem: "conversa nova", lead: "lead (ainda não agendou)", agendou: "consulta agendada", noshow: "faltou à consulta",
+  compareceu: "já consultou", exames_sol: "já consultou; exames pedidos", exames_ok: "exames entregues; aguardando retorno do cirurgião",
+  retorno: "retorno com o cirurgião feito", proposta: "proposta de tratamento enviada", docs_conv: "juntando documentos para o convênio",
+  autorizacao: "aguardando autorização do convênio", autorizado: "cirurgia autorizada pelo convênio; falta marcar a data",
+  cir_marcada: "cirurgia marcada", cir_feita: "cirurgia realizada", posop: "pós-operatório", perdido: "atendimento encerrado",
+};
+const dataBR = (d: string) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+function medicoPorEmail(e: string) { const m = Object.values(MEDICOS).find((x) => x.email === String(e || "").split("#")[0]); return m?.nome || ""; }
+async function fichaParaBia(telefone: string) {
+  const t8 = String(telefone || "").replace(/\D/g, "").slice(-8);
+  if (t8.length < 8) return { ok: false, motivo: "sem_telefone", instrucao: "Não identifiquei o número desta conversa. Siga o atendimento normal; se a pessoa já for paciente, transfira para a equipe." };
+  const r = await dbg(`funil_pacientes?select=id,dados,cirurgiao_email,atualizado_em&dados->>telefone=like.*${t8}&order=atualizado_em.desc&limit=5`);
+  const fs = (r.ok ? await r.json() : []).filter((f: any) => String(f.dados?.demo || "") !== "true");
+  if (!fs.length) return { ok: true, encontrado: false, instrucao: "Não há ficha deste número no funil: é um contato novo. Siga a apresentação e o roteiro normal." };
+  const d = fs[0].dados || {};
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const consulta = d.dataConsulta ? {
+    data: dataBR(d.dataConsulta), hora: d.horaConsulta || "", modalidade: d.modalidade || "", local: d.modalidade === "Presencial" ? (d.local || "") : "on-line (o link chega 30 min antes)",
+    situacao: String(d.dataConsulta) > hoje ? "futura" : String(d.dataConsulta) === hoje ? "hoje" : "já passou",
+  } : null;
+  const exames = (d.consultaPediuExames || d.examesPedidosEm || (d.examesTipos || []).length || d.examesPedidos) ? {
+    pedidos: [...(Array.isArray(d.examesTipos) ? d.examesTipos : []), d.examesPedidos].filter(Boolean).join(" · ") || "exames de imagem pedidos pelo cirurgião",
+    pedidos_em: dataBR(d.examesPedidosEm), agendado_para: dataBR(d.exameAgendadoPara), realizado_em: dataBR(d.exameRealizadoEm), resultado_entregue_em: dataBR(d.resultadoEntregueEm),
+  } : null;
+  let voucher: any = null;
+  if (d.voucherEmitido) {
+    const ate = new Date(String(d.voucherEmitido).slice(0, 10) + "T12:00:00Z"); ate.setUTCDate(ate.getUTCDate() + (Number(d.voucherValidade) || 5));
+    const iso = ate.toISOString().slice(0, 10);
+    voucher = { clinica: d.voucherParceiro || "clínica parceira", codigo: d.voucherCodigo || "", exames: d.voucherExames || "", emitido_em: dataBR(d.voucherEmitido), valido_ate: dataBR(iso), vencido: iso < hoje, situacao: d.voucherStatus || "" };
+    if (/oral imagem/i.test(voucher.clinica)) voucher.endereco = "Av. Antônio Carlos Magalhães, 413 — Itaigara, Salvador/BA · (71) 3565-1333 · WhatsApp (71) 99281-3277 · seg. a sex. 8h às 18h, sáb. 8h às 12h";
+  }
+  const cirurgia = d.dataCirurgia ? { data: dataBR(d.dataCirurgia), hospital: d.hospital || "" } : null;
+  return {
+    ok: true, encontrado: true,
+    paciente: { nome: d.nome || "", etapa: ETAPA_BIA[d.etapa] || d.etapa || "", cirurgiao: medicoPorEmail(fs[0].cirurgiao_email || d.cirurgiao) || "",
+      convenio: d.nomeConvenio || (d.convenio === "Sim" ? "tem convênio" : d.convenio === "Não" ? "particular" : ""), consulta, exames, voucher, cirurgia },
+    instrucao: "Esta é a ficha do PRÓPRIO paciente desta conversa. Use só para responder o que ele perguntou, com naturalidade, sem dizer que consultou ficha ou sistema. "
+      + "Não dê diagnóstico, opinião clínica, valores ou previsão de autorização: isso é com o cirurgião ou a equipe. "
+      + "Se a pergunta depender de algo que não está aqui (resultado de exame, valor, documento do convênio, data de cirurgia ainda não marcada), diga que vai passar para a equipe e transfira.",
+  };
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   let p: Record<string, any> = Object.fromEntries(url.searchParams.entries());
@@ -517,6 +562,10 @@ Deno.serve(async (req) => {
     } catch { /* segue sem */ }
   }
   let acao = semAcento(p.acao || (p.hora ? "agendar" : "horarios"));
+  if (acao === "ficha") {
+    try { return json(await fichaParaBia(telOk(p.telefone) ? p.telefone : String(p.chat_id || "").split("@")[0])); }
+    catch { return json({ ok: false, instrucao: "Não consegui consultar agora. Se a pessoa já for paciente, transfira para a equipe." }); }
+  }
   ORIGEM = /^google/.test(acao) ? "Agenda Google do Dr. Gustavo" : acao === "presencial_auto" ? "Sistema (presencial automatico)" : "Bia (WhatsApp)";
   const est = uf(p.estado || p.uf || p.cidade || "");
   const mod = modalidade(p.modalidade || "");
