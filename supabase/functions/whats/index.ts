@@ -169,7 +169,9 @@ async function claude(system: string, prompt: string, max = 2500): Promise<strin
   });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Claude " + r.status + ": " + String(j?.error?.message || "").slice(0, 200));
-  return (Array.isArray(j?.content) ? j.content : []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("").trim();
+  const out = (Array.isArray(j?.content) ? j.content : []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("").trim();
+  if (!out) throw new Error("Claude sem texto (stop_reason " + j?.stop_reason + ")");
+  return out;
 }
 
 // resposta estruturada (JSON garantido) via ferramenta obrigatória
@@ -1098,6 +1100,21 @@ async function auditoriaGrupo(grupo: string, achados: any[]) {
       regra: { type: "string" }, exemplos: { type: "array", items: { type: "object", properties: { p: { type: "string" }, r: { type: "string" } }, required: ["p", "r"] } } },
       required: ["padrao", "cobertura", "regra", "exemplos"] }, 4000);
 }
+// reescreve o comportamento da Bia juntando as lições da auditoria; grava em envios/bia/ e devolve link assinado
+async function reescreverComportamento(licoes: string, auth: string) {
+  const atual = await comportamentoBia();
+  const novo = await claude("Você reescreve prompts de sistema de assistentes de atendimento. Responda SÓ com o texto final do prompt, sem comentários.",
+    "Reescreva o COMPORTAMENTO da Bia (assistente de WhatsApp da Alinha Face, agora no Claude Sonnet 5.5) incorporando as LIÇÕES DA AUDITORIA de conversas reais. "
+    + "Regras: mantenha TODO o conteúdo factual atual (endereços, médicos, dias, convênio, roteiros, apresentação e quiz copiados exatamente, intenções e seus nomes exatos, seção 9 TREINAMENTOS inteira). "
+    + "Integre cada lição na seção certa, sem duplicar o que já existe (funda regras parecidas em uma só). Frases curtas e diretas, numeração de seções mantida. Não invente fatos novos.\n\n"
+    + "COMPORTAMENTO ATUAL:\n" + atual + "\n\nLIÇÕES DA AUDITORIA:\n" + licoes.slice(0, 30000), 24000);
+  const caminho = "bia/comportamento_" + Date.now() + ".txt";
+  const up = await fetch(SB_URL + "/storage/v1/object/envios/" + caminho, { method: "POST", headers: { apikey: SB_KEY, Authorization: auth, "Content-Type": "text/plain; charset=utf-8" }, body: novo });
+  if (!up.ok) throw new Error("upload " + up.status);
+  const sg = await fetch(SB_URL + "/storage/v1/object/sign/envios/" + caminho, { method: "POST", headers: { apikey: SB_KEY, Authorization: auth, "Content-Type": "application/json" }, body: JSON.stringify({ expiresIn: 86400 }) });
+  const sj: any = await sg.json().catch(() => ({}));
+  return { tamanho: novo.length, url: sj?.signedURL ? SB_URL + "/storage/v1" + sj.signedURL : null };
+}
 async function auditoriaResumo(achados: any[]) {
   const txt = achados.map((a: any) => `- [${a.categoria}] ${a.o_que_aconteceu} | trecho: ${a.trecho} | ideal: ${a.como_deveria}`).join("\n").slice(0, 120000);
   const regras = await comportamentoBia();
@@ -1501,6 +1518,7 @@ Deno.serve(async (req) => {
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
       case "auditoria_bia": return json(await auditoriaBia(p));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
+      case "reescrever_comportamento": return json({ ok: true, ...(await reescreverComportamento(String(p.licoes || ""), auth)) });
       case "auditoria_resumo": return json({ ok: true, texto: await auditoriaResumo(Array.isArray(p.achados) ? p.achados : []) });
       case "situacao_canal": {
         const lista = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=5`);
