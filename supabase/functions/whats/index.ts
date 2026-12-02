@@ -1233,6 +1233,131 @@ async function reengajar(p: any) {
   return out;
 }
 
+// ---------- completar fichas pela conversa (nome, cidade, tratamento, convênio, origem, queixa) ----------
+// Só preenche o que está vazio ou genérico; nunca mexe em etapa travada, próxima ação, exames, voucher ou cirurgia.
+const SYS_FICHA = "Você lê a conversa de WhatsApp entre um contato e a Bia (assistente da Alinha Face, que agenda consultas de DTM/ATM e cirurgia ortognática; às vezes também implantes dentários) e extrai dados para a ficha do paciente. "
+  + "Use SÓ o que o PACIENTE disse ou o que veio no formulário do quiz (mensagem com campos *Nome:*, *Cidade:* etc.). A Bia cita 'ortognática e ATM' em quase toda conversa: isso não conta como queixa. "
+  + "Deixe vazio o que não foi dito. Nunca invente. "
+  + "nome: nome que a pessoa informou (não o do contato do WhatsApp), com iniciais maiúsculas. "
+  + "cidade: 'Cidade/UF' quando souber o estado (ex.: 'Campinas/SP'). "
+  + "tratamento: 'DTM / ATM' (dor na mandíbula, têmporas, cabeça, estalo, bruxismo, placa, travamento, dificuldade de abrir a boca), 'Ortognática' (mordida errada, perfil do rosto, queixo, mandíbula para frente/trás, ronco/apneia), 'DTM + Ortognática' se os dois, 'A definir' se nada disso (ex.: implantes, dentes, outro assunto). "
+  + "convenio: 'Sim' se tem plano de saúde, 'Não' se não tem, vazio se não falou; nomeConvenio: o nome do plano. "
+  + "origem: 'Quiz do site' se a primeira mensagem é o formulário do quiz; 'Clique na foto (Instagram)' se começa com 'Olá! Posso ter mais informações sobre isso?'; 'Anúncio (clique no WhatsApp)' se começa com 'Olá, tenho interesse em marcar uma consulta'; senão vazio. "
+  + "queixa: uma frase curta com a queixa principal nas palavras do paciente (ex.: 'dor na ATM há 2 anos, estalo ao abrir a boca'); inclua 'implantes' se o assunto for dentes/implante. "
+  + "interessado: true se é claramente alguém interessado em consulta/tratamento. "
+  + "nao_paciente: true SÓ se tiver certeza de que não é paciente (empresa, fornecedor, banco, robô, engano, profissional oferecendo serviço); motivo curto em nao_paciente_motivo.";
+const SCHEMA_FICHA = { type: "object", properties: {
+  nome: { type: "string" }, cidade: { type: "string" },
+  tratamento: { type: "string", enum: ["DTM / ATM", "Ortognática", "DTM + Ortognática", "A definir", ""] },
+  convenio: { type: "string", enum: ["Sim", "Não", ""] }, nomeConvenio: { type: "string" },
+  origem: { type: "string", enum: ["Quiz do site", "Clique na foto (Instagram)", "Anúncio (clique no WhatsApp)", ""] },
+  queixa: { type: "string" }, interessado: { type: "boolean" },
+  nao_paciente: { type: "boolean" }, nao_paciente_motivo: { type: "string" },
+}, required: ["tratamento", "interessado", "nao_paciente"] };
+const OPME_TRAT: Record<string, number> = { "DTM / ATM": 11400, "Ortognática": 25000, "DTM + Ortognática": 36400, "A definir": 0 };
+const ETAPAS_ABERTAS = ["", "triagem", "lead", "agendou"];
+const vazio = (v: unknown) => !String(v ?? "").trim();
+function fichaPrecisa(d: any) {
+  if (!d || String(d.demo || "") === "true" || !ETAPAS_ABERTAS.includes(String(d.etapa || ""))) return false;
+  const nomeRuim = vazio(d.nome) || /^sem nome$/i.test(String(d.nome)) || /nome do contato/.test(String(d.observacoes || ""));
+  return nomeRuim || vazio(d.cidade) || vazio(d.tratamento) || d.tratamento === "A definir" || vazio(d.convenio) || d.convenio === "Não sabe" || vazio(d.origem);
+}
+async function conversaDoTelefone(tel: string) {
+  const t8 = so8(tel);
+  const wr = await dbs(`funil_whats?select=chat_id&tel8=eq.${t8}&order=ultima_em.desc&limit=4`);
+  const ids: string[] = wr.ok ? (await wr.json()).map((x: any) => String(x.chat_id)) : [];
+  const d = digitos(tel);
+  if (!ids.length && d.length >= 12 && d.length <= 13) ids.push(d);
+  let ms: any[] = [];
+  for (const id of ids) {
+    try {
+      const v = /^\d+(@(s\.whatsapp\.net|lid))?$/.test(id) ? await gm(`/chat/${encodeURIComponent(id)}/messages?page=1&pageSize=60`)
+        : await gmVelho(`/chat/${encodeURIComponent(id)}/messages?page=1&pageSize=80`);
+      if (Array.isArray(v)) ms.push(...v.map(mensagem).filter(Boolean));
+    } catch { /* conversa sem histórico */ }
+  }
+  const vistos = new Set<string>();
+  ms = ms.filter((m: any) => { const k = m.de + "|" + String(m.texto || "").slice(0, 60) + "|" + String(m.em || "").slice(0, 16); if (vistos.has(k)) return false; vistos.add(k); return true; })
+    .sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
+  return ms;
+}
+async function preencherFichas(p: any) {
+  const inicio = Date.now();
+  const limite = Math.min(Number(p.limite) || 6, 15);
+  const out = { ok: true, avaliadas: 0, preenchidas: 0, sem_conversa: 0, nao_paciente: 0, restantes: 0, exemplos: [] as string[], erros: [] as string[] };
+  // candidatas: fichas abertas, com campo faltando, que ainda não passaram pela IA depois da última mensagem
+  const lista: any[] = [];
+  for (let de = 0; ; de += 1000) {
+    const r = await dbs(`funil_pacientes?select=id,dados&order=atualizado_em.desc&offset=${de}&limit=1000`);
+    const arr = r.ok ? await r.json() : [];
+    lista.push(...arr);
+    if (arr.length < 1000) break;
+  }
+  const cands = lista.filter((f: any) => fichaPrecisa(f.dados) && digitos(f.dados.telefone).length >= 10
+      && (p.refazer || !f.dados.iaFichaEm || String(f.dados.ultimaMensagemEm || "") > String(f.dados.iaFichaEm)))
+    .sort((a: any, b: any) => String(b.dados.ultimaMensagemEm || b.dados.criadoEm || "").localeCompare(String(a.dados.ultimaMensagemEm || a.dados.criadoEm || "")));
+  out.restantes = cands.length;
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  for (const f of cands) {
+    if (out.avaliadas >= limite || Date.now() - inicio > 110000) break;
+    out.avaliadas++;
+    const d = f.dados;
+    const agoraIso = new Date().toISOString();
+    try {
+      const ms = await conversaDoTelefone(String(d.telefone));
+      if (!ms.some((m: any) => m.de === "paciente")) {
+        out.sem_conversa++;
+        if (!p.simular) await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Claude (ficha pela conversa)" }, body: JSON.stringify({ dados: { ...d, iaFichaEm: agoraIso } }) });
+        continue;
+      }
+      const texto = linhasConversa(ms);
+      const x = await claudeJSON(SYS_FICHA, "Nome do contato no WhatsApp: " + (d.nome || "(sem nome)") + "\n\nCONVERSA (P = paciente, B = Bia, E = equipe):\n" + (texto.length > 9000 ? texto.slice(0, 3000) + "\n…\n" + texto.slice(-6000) : texto), SCHEMA_FICHA, 1200);
+      if (x.erro_json) throw new Error(x.erro_json);
+      const novo = { ...d }, mud: string[] = [];
+      const nomeRuim = vazio(d.nome) || /^sem nome$/i.test(String(d.nome)) || /nome do contato/.test(String(d.observacoes || ""));
+      const nomeIA = String(x.nome || "").trim();
+      if (nomeIA && nomeRuim && nomeIA.length >= 2 && nomeIA.length <= 60) {
+        novo.nome = nomeIA; mud.push("nome");
+        novo.observacoes = String(novo.observacoes || "").replace(/;?\s*nome do contato/, "").replace(/^⚠ ficha criada sozinha quando a conversa chegou no WhatsApp\s*$/, "⚠ ficha criada sozinha quando a conversa chegou no WhatsApp").trim();
+      }
+      if (x.cidade && vazio(d.cidade)) { novo.cidade = String(x.cidade).trim().slice(0, 60); mud.push("cidade"); }
+      if (x.tratamento && x.tratamento !== "A definir" && (vazio(d.tratamento) || d.tratamento === "A definir")) {
+        novo.tratamento = x.tratamento; mud.push("tratamento");
+        if (!Number(d.opme)) novo.opme = OPME_TRAT[x.tratamento] || 0;
+      } else if (vazio(d.tratamento)) novo.tratamento = "A definir";
+      if (x.convenio && (vazio(d.convenio) || d.convenio === "Não sabe")) {
+        novo.convenio = x.convenio; mud.push("convênio");
+        if (vazio(d.pagamento) || d.pagamento === "A definir") novo.pagamento = x.convenio === "Sim" ? "Pelo convênio" : "Particular parcelado";
+      }
+      if (x.nomeConvenio && vazio(d.nomeConvenio)) { novo.nomeConvenio = String(x.nomeConvenio).trim().slice(0, 60); if (!mud.includes("convênio")) mud.push("convênio"); }
+      if (x.origem && vazio(d.origem)) { novo.origem = x.origem; mud.push("origem"); }
+      const q = String(x.queixa || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      if (q && !String(d.observacoes || "").includes("Queixa:")) { novo.observacoes = (String(novo.observacoes || "").trim() + (novo.observacoes ? "\n" : "") + "Queixa: " + q).trim(); mud.push("queixa"); }
+      if (x.interessado && (d.etapa === "triagem" || vazio(d.etapa))) { novo.etapa = "lead"; mud.push("etapa A classificar → Lead"); }
+      if (x.nao_paciente) {
+        out.nao_paciente++;
+        if (!String(d.observacoes || "").includes("parece não ser paciente")) novo.observacoes = (String(novo.observacoes || "").trim() + "\n⚠ Claude: parece não ser paciente (" + String(x.nao_paciente_motivo || "").slice(0, 80) + ")").trim();
+        mud.push("não é paciente?");
+      }
+      const ult = ms[ms.length - 1];
+      if (ult?.em && String(ult.em) > String(d.ultimaMensagemEm || "")) { novo.ultimaMensagem = String(ult.texto || "").replace(/\s+/g, " ").slice(0, 120); novo.ultimaMensagemEm = ult.em; }
+      novo.iaFichaEm = new Date(Math.max(Date.now(), Date.parse(novo.ultimaMensagemEm || "") || 0) + 1000).toISOString();
+      if (mud.length) {
+        novo.historico = [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje, por: "Claude", texto: "Ficha completada pela conversa do WhatsApp: " + mud.join(", ") }];
+        novo.atualizadoEm = agoraIso;
+        out.preenchidas++;
+        if (out.exemplos.length < 8) out.exemplos.push((novo.nome || "?") + ": " + mud.join(", ") + (q ? " — " + q.slice(0, 70) : ""));
+      }
+      if (!p.simular) {
+        const w = await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Claude (ficha pela conversa)" }, body: JSON.stringify({ dados: novo }) });
+        if (!w.ok) throw new Error("banco " + w.status);
+      }
+    } catch (e) { out.erros.push(String(d.nome || f.id).slice(0, 20) + ": " + String((e as Error).message).slice(0, 80)); }
+  }
+  out.restantes = Math.max(0, out.restantes - out.avaliadas);
+  return out;
+}
+
 // ---------- auditoria semanal automática (segunda de manhã): conversas dos últimos 7 dias ----------
 async function auditoriaSemanalPasso() {
   const sem = (() => { const d = new Date(); const j = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return d.getUTCFullYear() + "-" + Math.ceil(((d.getTime() - j.getTime()) / 86400e3 + j.getUTCDay() + 1) / 7); })();
@@ -1305,6 +1430,9 @@ Deno.serve(async (req) => {
   if (assin) {
     if (!(await hmacConfere(corpoTxt, assin))) return json({ erro: "assinatura inválida" }, 401);
     try { return json(await webhookIA365(p)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  if (p.acao === "preencher_fichas") {
+    try { return json(await preencherFichas({ limite: 8 })); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "reengajar") {
     try { return json(await reengajar({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
@@ -1684,6 +1812,7 @@ Deno.serve(async (req) => {
       case "comercial": return json(await relatorioComercial());
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
       case "auditoria_bia": return json(await auditoriaBia(p));
+      case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
       case "reescrever_comportamento": return json({ ok: true, ...(await reescreverComportamento(String(p.licoes || ""), auth)) });
