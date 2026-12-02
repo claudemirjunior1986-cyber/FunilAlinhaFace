@@ -1086,6 +1086,18 @@ async function auditoriaBia(p: any) {
   } catch (e) { j = { erro_json: String((e as Error).message).slice(0, 200) }; }
   return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, erro_json: j.erro_json || null, fim };
 }
+async function auditoriaGrupo(grupo: string, achados: any[]) {
+  const regras = await comportamentoBia();
+  const txt = achados.slice(0, 160).map((a: any) => `- ${String(a.o_que_aconteceu || "").slice(0, 220)} | ideal: ${String(a.como_deveria || "").slice(0, 200)}`).join("\n");
+  return await claudeJSON(SYS_TAREFAS + " Chame OBRIGATORIAMENTE a ferramenta registrar.",
+    `Grupo de erros da Bia: "${grupo}" (${achados.length} ocorrências em conversas de out-dez/2026). Compare com o COMPORTAMENTO ATUAL e diga se o erro já está coberto por alguma regra (e só precisa reforço) ou se falta regra. `
+    + "Escreva a regra nova/ajuste em texto pronto e curto para colar no comportamento, e até 4 exemplos de treinamento (P: mensagem do paciente / R: resposta ideal da Bia), sem nomes nem telefones.\n\n"
+    + "COMPORTAMENTO ATUAL:\n" + regras.slice(0, 20000) + "\n\nOCORRÊNCIAS:\n" + txt,
+    { type: "object", properties: {
+      padrao: { type: "string", description: "o erro em 1 frase" }, cobertura: { type: "string", enum: ["falta regra", "regra existe, precisa reforço", "já resolvido"] },
+      regra: { type: "string" }, exemplos: { type: "array", items: { type: "object", properties: { p: { type: "string" }, r: { type: "string" } }, required: ["p", "r"] } } },
+      required: ["padrao", "cobertura", "regra", "exemplos"] }, 4000);
+}
 async function auditoriaResumo(achados: any[]) {
   const txt = achados.map((a: any) => `- [${a.categoria}] ${a.o_que_aconteceu} | trecho: ${a.trecho} | ideal: ${a.como_deveria}`).join("\n").slice(0, 120000);
   const regras = await comportamentoBia();
@@ -1488,6 +1500,7 @@ Deno.serve(async (req) => {
       case "comercial": return json(await relatorioComercial());
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
       case "auditoria_bia": return json(await auditoriaBia(p));
+      case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
       case "auditoria_resumo": return json({ ok: true, texto: await auditoriaResumo(Array.isArray(p.achados) ? p.achados : []) });
       case "situacao_canal": {
         const lista = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=5`);
