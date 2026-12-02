@@ -1,5 +1,5 @@
 -- 059: on-line do Dr. Gustavo pelo funil (02/12/2026) — a Bia (IA365) não tem Google Agenda.
---  * Gustavo vira médico com agenda no funil: seg a sex, 08:45 às 20:00, só on-line, consultas de 15 min
+--  * Gustavo vira médico com agenda no funil: seg a sex 08:45 às 20:00 e sábado 9h às 14h, só on-line, consultas de 15 min
 --    SÓ em :15 e :45 (08:45, 09:15 ... 19:45).
 --  * Os horários ocupados da agenda do Google dele chegam pelo script (agenda-gustavo.gs) a cada 5 min e
 --    viram bloqueios (agenda_bloqueios, motivo 'google'), só início e fim, sem título.
@@ -12,7 +12,8 @@ on conflict (chave) do update set nome = excluded.nome, email = excluded.email, 
 
 delete from public.agenda_grade where medico = 'gustavo';
 insert into public.agenda_grade (medico, dia_semana, inicio, fim, modalidades, local, endereco)
-select 'gustavo', d, '08:45', '20:00', '{Online}', 'Online', null from generate_series(1, 5) d;
+select 'gustavo', d, '08:45', '20:00', '{Online}', 'Online', null from generate_series(1, 5) d
+union all select 'gustavo', 6, '09:00', '14:00', '{Online}', 'Online', null;   -- sábado 9h às 14h (09:15 ... 13:45)
 
 -- só :15 e :45 para o Gustavo
 create or replace function public.agenda_minuto_ok(p_chave text, p_ts timestamp) returns boolean
