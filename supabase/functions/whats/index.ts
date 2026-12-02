@@ -149,6 +149,29 @@ async function ia365(tel: string, corpo: Record<string, unknown>) {
 }
 const ia365Texto = (tel: string, texto: string) => ia365(tel, { type: "text", text: texto.slice(0, 4000) });
 
+// ---------- Claude direto (Anthropic) — substitui o agente "Resumo de Consultas" do GPT Maker (02/12/2026) ----------
+// Chave no segredo ANTHROPIC_API_KEY (conta da Alinha Face no console da Anthropic).
+const CLAUDE_MODELO = "claude-sonnet-5-5";
+const SYS_TAREFAS = "Você é o assistente interno da Alinha Face (cirurgia bucomaxilofacial: ATM/DTM, ortognática, implantes). "
+  + "Faz tarefas para a equipe: resumir, extrair dados, classificar respostas e analisar casos. Responda em português do Brasil, "
+  + "seja objetivo, não invente informações e siga EXATAMENTE o formato pedido (quando pedirem JSON, responda só o JSON).";
+const SYS_RESUMO_CONSULTA = SYS_TAREFAS + "\n\nQuando receber \"GERAR RESUMO\" com a transcrição de uma consulta, escreva o resumo para o prontuário "
+  + "com estas seções, nesta ordem, cada título em maiúsculas seguido de dois-pontos:\n"
+  + "QUEIXA PRINCIPAL:\nHISTÓRIA E SINTOMAS:\nEXAMES E ACHADOS CITADOS:\nCONVÊNIO:\nAVALIAÇÃO DO CIRURGIÃO:\nCONDUTA:\nEXAMES SOLICITADOS:\nPENDÊNCIAS DA EQUIPE:\n"
+  + "Frases curtas ou tópicos. O que não foi falado: \"não mencionado\". Não use markdown (sem asteriscos ou #).";
+async function claude(system: string, prompt: string, max = 2500): Promise<string> {
+  const k = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!k) throw new Error("falta o segredo ANTHROPIC_API_KEY");
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({ model: CLAUDE_MODELO, max_tokens: max, system, messages: [{ role: "user", content: prompt }] }),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Claude " + r.status + ": " + String(j?.error?.message || "").slice(0, 200));
+  return (Array.isArray(j?.content) ? j.content : []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("").trim();
+}
+
 // chamadas ao banco com o login de quem pediu (as regras de acesso valem normalmente)
 function rest(auth: string, path: string, init: RequestInit = {}) {
   return fetch(SB_URL + "/rest/v1/" + path, {
@@ -984,29 +1007,8 @@ async function analiseIA(quem: string) {
   return res;
 }
 // manda um pedido ao agente "Resumo de Consultas" numa conversa auxiliar, espera a resposta e apaga a conversa
-async function perguntarIA(ctx: string, prompt: string): Promise<string> {
-  let txt = "", tmp: string | null = null;
-  try {
-    const r = await gm(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: ctx, chatName: ctx, prompt }) });
-    txt = String(r?.message || "").trim();
-  } catch { /* tenta buscar a resposta abaixo */ }
-  for (let t = 0; t < 30 && !txt; t++) {
-    await espera(3000);
-    try {
-      const cs = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${ctx}`);
-      const c = (Array.isArray(cs) ? cs : []).find((x: any) => x.name === ctx);
-      if (!c) continue;
-      tmp = c.id;
-      const ms = await gm(`/chat/${c.id}/messages?page=1&pageSize=5`);
-      const a = (Array.isArray(ms) ? ms : []).find((m: any) => m.role === "assistant" && String(m.text || "").length > 20);
-      if (a) txt = String(a.text).trim();
-    } catch { /* tenta de novo */ }
-  }
-  try {
-    if (!tmp) { const cs = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${ctx}`); tmp = (Array.isArray(cs) ? cs : []).find((x: any) => x.name === ctx)?.id || null; }
-    if (tmp) await gm(`/chat/${tmp}`, { method: "DELETE" });
-  } catch { /* ok */ }
-  return txt;
+async function perguntarIA(_ctx: string, prompt: string): Promise<string> {
+  try { return await claude(SYS_TAREFAS, prompt, 4000); } catch { return ""; }
 }
 
 // ---------- comercial: confere se a conversa/telefone é de um paciente dele ----------
@@ -1310,6 +1312,7 @@ Deno.serve(async (req) => {
         return json({ ok: true, chatId });
       }
       case "transcrever": {
+        if (true) return json({ erro: "transcrição indisponível: o GPT Maker foi encerrado e ainda não há serviço de voz (o áudio fica guardado)" }, 503);
         const sala = String(p.sala || ""), caminho = String(p.caminho || "");
         if (!/^[0-9a-f-]{36}$/i.test(sala) || !caminho.startsWith("tele/" + sala + "/")) return json({ erro: "trecho inválido" }, 400);
         const rr = await rest(auth, "funil_teleconsultas?select=id,consentimento,transcricao&id=eq." + sala);
@@ -1360,10 +1363,7 @@ Deno.serve(async (req) => {
         const tr = String(linha.transcricao || "").trim();
         if (tr.length < 40) return json({ erro: "transcrição vazia ou curta demais para resumir" }, 400);
         const nomeRes = "RS" + sala.replace(/-/g, "").slice(0, 12) + Date.now();
-        const r = await gm(`/agent/${AGENTE_RESUMO}/conversation`, {
-          method: "POST",
-          body: JSON.stringify({ contextId: nomeRes, chatName: nomeRes, prompt: "GERAR RESUMO\n\n" + (/só a voz do médico/.test(tr) ? "ATENÇÃO: o paciente não autorizou a gravação da voz dele; nos trechos marcados \"só a voz do médico\" só o médico foi gravado. Monte o resumo a partir do que o médico disse (perguntas, o que ele repetiu do paciente, explicações e conduta). Não invente respostas do paciente: o que não dá para saber, escreva \"não mencionado\".\n\n" : "") + "Observações: a transcrição é automática e pode errar palavras parecidas (ex.: \"a mil\"/\"a 1000\" = Amil, \"uni med\" = Unimed, \"bradesco saúde\", \"sul américa\", \"hap vida\" = Hapvida, \"notre dame\"/\"intermédica\"). Interprete pelo contexto. Use TUDO o que foi falado, inclusive em perguntas e respostas curtas (ex.: \"Qual seu plano? É a Amil\" = CONVÊNIO: Amil; \"Você tem dor de cabeça? Tenho\" = sintoma). Escreva \"não mencionado\" só quando o assunto realmente não apareceu.\n\nTranscrição da consulta (em trechos, na ordem):\n" + tr.slice(0, 60000) }),
-        });
+        const r = { message: await claude(SYS_RESUMO_CONSULTA, "GERAR RESUMO\n\n" + (/só a voz do médico/.test(tr) ? "ATENÇÃO: o paciente não autorizou a gravação da voz dele; nos trechos marcados \"só a voz do médico\" só o médico foi gravado. Monte o resumo a partir do que o médico disse (perguntas, o que ele repetiu do paciente, explicações e conduta). Não invente respostas do paciente: o que não dá para saber, escreva \"não mencionado\".\n\n" : "") + "Observações: a transcrição é automática e pode errar palavras parecidas (ex.: \"a mil\"/\"a 1000\" = Amil, \"uni med\" = Unimed, \"bradesco saúde\", \"sul américa\", \"hap vida\" = Hapvida, \"notre dame\"/\"intermédica\"). Interprete pelo contexto. Use TUDO o que foi falado, inclusive em perguntas e respostas curtas (ex.: \"Qual seu plano? É a Amil\" = CONVÊNIO: Amil; \"Você tem dor de cabeça? Tenho\" = sintoma). Escreva \"não mencionado\" só quando o assunto realmente não apareceu.\n\nTranscrição da consulta (em trechos, na ordem):\n" + tr.slice(0, 60000), 3000) };
         let resumo = String(r?.message || "").trim();
         // às vezes a resposta não vem na hora: busca a resposta do agente na conversa
         for (let t = 0; t < 20 && !resumo; t++) {
