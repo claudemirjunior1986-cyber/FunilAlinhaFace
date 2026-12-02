@@ -474,7 +474,15 @@ async function vigiar(arr: any[], fora: Set<string>) {
     let caiu = st.conectado === false, detalhe = "Os pacientes não estão recebendo resposta. Reconecte o WhatsApp no GPT Maker (Canais) lendo o QR code com o celular da Bia.";
     if (st.conectado === null) {
       // sem como perguntar ao GPT Maker: nenhuma mensagem de paciente há 3 h, entre 8h e 22h, é sinal de canal fora
-      const ultimaEntrada = Math.max(0, ...arr.filter((c: any) => c.ultima_de === "user" && c.ultima_em).map((c: any) => Date.parse(c.ultima_em)));
+      // A Bia responde em segundos, então a ÚLTIMA mensagem quase sempre é dela: conta como sinal de vida a última
+      // mensagem do paciente OU a resposta da Bia (que só existe se um paciente escreveu). Mensagens automáticas
+      // do funil (lembretes, retomadas, avisos) não contam, porque saem mesmo sem ninguém escrever.
+      const auto = await dbs(`funil_whats_envios?select=texto&em=gte.${new Date(agora - 4 * 3600000).toISOString()}&limit=500`)
+        .then((r) => r.ok ? r.json() : []).catch(() => []);
+      const autoTxt = new Set((auto as any[]).map((x) => String(x.texto || "").replace(/\s+/g, " ").trim().slice(0, 100)));
+      const ultimaEntrada = Math.max(0, ...arr.filter((c: any) => c.ultima_em && (c.ultima_de === "user"
+        || (c.ultima_de === "assistant" && !autoTxt.has(String(c.ultima || "").replace(/\s+/g, " ").trim().slice(0, 100)))))
+        .map((c: any) => Date.parse(c.ultima_em)));
       const h = horaLocal();
       const domingo = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(new Date()) === "Sun";
       if (!domingo && h >= 11 && h < 23 && ultimaEntrada && agora - ultimaEntrada > 60 * 60000) {
@@ -484,10 +492,10 @@ async function vigiar(arr: any[], fora: Set<string>) {
     }
     res.canal = st.conectado === null ? (caiu ? "suspeito" : "sem_dado") : (st.conectado ? "conectado" : "desconectado");
     if (caiu) {
-      const novo = await rpc("abrir_alerta", { p_tipo: "canal", p_chave: "canal", p_titulo: "WhatsApp da Bia parece desconectado", p_detalhe: detalhe });
+      const novo = await rpc("abrir_alerta", { p_tipo: "canal", p_chave: "canal2", p_titulo: "WhatsApp da Bia parece desconectado", p_detalhe: detalhe });
       if (novo) await avisarJuniorAna("⚠️ *WhatsApp da Bia pode ter caído.*\n" + detalhe);
     } else {
-      const desde = await rpc("fechar_alerta", { p_chave: "canal" });
+      const desde = await rpc("fechar_alerta", { p_chave: "canal2" });
       if (desde) await avisarJuniorAna("✅ *WhatsApp da Bia voltou a funcionar.*\nEle estava fora desde " + horaBR(new Date(desde))
         + ".\nMensagens que pacientes mandaram nesse período podem não ter chegado à Bia — vale olhar o celular do canal.");
     }
