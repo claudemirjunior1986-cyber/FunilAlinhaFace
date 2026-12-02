@@ -1184,14 +1184,14 @@ async function reengajar(p: any) {
   const hSP = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(agora));
   const dow = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(agora);
   if (!p.forcar && (dow === "Sun" || hSP < 9 || hSP >= 19 || (dow === "Sat" && hSP >= 13))) return { ok: true, fora_do_horario: true };
-  const limite = Math.min(Number(p.limite) || 10, 20);
+  const limite = Math.min(Number(p.limite) || 8, 15);
   const ate = new Date(agora.getTime() - 20 * 3600e3).toISOString(), de = new Date(agora.getTime() - 8 * 86400e3).toISOString();
   const r = await dbs(`funil_whats?select=chat_id,telefone,tel8,nome,ultima_de,ultima_em,humano,reengajes,reengaje_em&humano=eq.false&ultima_em=lt.${ate}&ultima_em=gt.${de}&order=ultima_em.desc&limit=120`);
   const cands: any[] = r.ok ? await r.json() : [];
   const fora = await foraDoFunil();
   const out = { ok: true, avaliadas: 0, enviadas: 0, puladas: [] as string[] };
   for (const w of cands) {
-    if (out.enviadas >= limite || out.avaliadas >= limite * 3) break;
+    if (out.enviadas >= limite || out.avaliadas >= limite * 2) break;
     const tel = digitos(w.telefone);
     if (tel.length < 12 || tel.length > 13 || fora.has(so8(tel))) continue;
     const n = Number(w.reengajes) || 0, ult = w.reengaje_em ? Date.parse(w.reengaje_em) : 0;
