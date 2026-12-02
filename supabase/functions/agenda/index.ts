@@ -612,7 +612,10 @@ Deno.serve(async (req) => {
     if (!res?.ok) return json({ ok: false, motivo: res?.motivo,
       instrucao: res?.motivo === "sem_consulta_marcada" ? "Não encontrei consulta futura marcada para esse número. Pergunte o nome completo e a data da consulta e diga que a equipe vai conferir." : "Não consegui desmarcar agora. Diga que a equipe vai confirmar o cancelamento." });
     return json({ ok: true, desmarcada: res.era, medico: res.medico,
-      instrucao: `Consulta de ${res.era} desmarcada no sistema (o cirurgião é avisado automaticamente). Confirme o cancelamento com gentileza e pergunte se a pessoa quer remarcar agora. Se quiser, use "Consultar horários livres de consulta" e depois esta intenção com a nova data e hora.` });
+      instrucao: `Consulta de ${res.era} desmarcada no sistema (o cirurgião é avisado automaticamente). `
+        + (/remarc|reagend|outro (dia|hor)/i.test(String(p.observacao || p.motivo || ""))
+          ? `A pessoa quer remarcar: chame AGORA "Consultar horários" (sem perguntar estado nem nada) e, numa única mensagem, acolha em 1 frase e ofereça a próxima faixa livre e uma alternativa. Quando ela escolher, use esta intenção com a nova data e hora.`
+          : `Confirme o cancelamento com gentileza e pergunte se a pessoa quer remarcar agora. Se quiser, use "Consultar horários" e depois esta intenção com a nova data e hora.`) });
   }
   // a intenção de agendar também serve para o presencial (sem data e hora): vira encaminhamento ao cirurgião
   if (acao === "agendar" && mod === "Presencial") acao = "presencial";
