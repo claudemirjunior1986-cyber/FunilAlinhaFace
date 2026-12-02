@@ -1037,7 +1037,7 @@ function linhasConversa(ms: any[]) {
 }
 async function auditoriaBia(p: any) {
   const fonte = p.fonte === "ia365" ? "ia365" : "gptmaker";
-  const pagina = Math.max(Number(p.pagina) || 1, 1), tam = Math.min(Math.max(Number(p.tamanho) || 15, 1), 25);
+  const pagina = Math.max(Number(p.pagina) || 1, 1), tam = Math.min(Math.max(Number(p.tamanho) || 10, 1), 25);
   const desde = Date.parse(String(p.desde || "2026-10-01T00:00:00-03:00"));
   const chats: any[] = fonte === "ia365"
     ? await gm(`/workspace/x/chats?page=${pagina}&pageSize=${tam}`)
@@ -1058,10 +1058,10 @@ async function auditoriaBia(p: any) {
   const fim = lista.length < tam || antigos === lista.length;
   if (!textos.length) return { ok: true, fonte, pagina, lidas: lista.length, analisadas: 0, achados: [], fim };
   const regras = await comportamentoBia();
-  const resp = await claude(SYS_AUDITORIA, "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"), 6000);
+  const resp = await claude(SYS_AUDITORIA, "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"), 16000);
   let j: any = {};
-  try { j = JSON.parse(resp.slice(resp.indexOf("{"), resp.lastIndexOf("}") + 1)); } catch { j = { erro_json: resp.slice(0, 300) }; }
-  return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, fim };
+  try { j = JSON.parse(resp.slice(resp.indexOf("{"), resp.lastIndexOf("}") + 1)); } catch { j = { erro_json: resp.slice(-200) }; }
+  return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, erro_json: j.erro_json || null, fim };
 }
 async function auditoriaResumo(achados: any[]) {
   const txt = achados.map((a: any) => `- [${a.categoria}] ${a.o_que_aconteceu} | trecho: ${a.trecho} | ideal: ${a.como_deveria}`).join("\n").slice(0, 120000);
