@@ -367,6 +367,20 @@ const horaLocal = (d = new Date()) => Number(new Intl.DateTimeFormat("en-US", { 
 const hojeBR = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 
 // WhatsApp para os administradores que têm número no perfil e avisos ligados (vai pela fila)
+// alerta só para o Junior (diretor_whatsapp) e a Ana Clara (perfil com nome Ana Clara ou funil_config ana_whatsapp)
+async function avisarJuniorAna(texto: string) {
+  const cfg = await dbs("funil_config?select=k,v&k=in.(diretor_whatsapp,ana_whatsapp)").then((r) => r.ok ? r.json() : []).catch(() => []);
+  const tels = new Map<string, string>();
+  for (const c of cfg as any[]) if (c.v) tels.set(c.k === "diretor_whatsapp" ? "diretor" : "ana", String(c.v));
+  if (!tels.has("ana")) {
+    const pf = await dbs("perfis?select=email,whatsapp&nome=ilike.ana%20clara*&whatsapp=not.is.null&limit=1").then((r) => r.ok ? r.json() : []).catch(() => []);
+    if (pf[0]?.whatsapp) tels.set(pf[0].email || "ana", pf[0].whatsapp);
+  }
+  if (!tels.size) return 0;
+  await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify([...tels].map(([email, tel]) => ({ email, telefone: tel, tipo: "alerta", texto: texto.slice(0, 1500) }))) });
+  return tels.size;
+}
 async function avisarEquipe(texto: string) {
   const adms = await dbs("perfis?select=email,whatsapp&papel=eq.admin&whatsapp=not.is.null&avisos_whats=is.true").then((r) => r.ok ? r.json() : []);
   if (!adms.length) return 0;
@@ -462,17 +476,19 @@ async function vigiar(arr: any[], fora: Set<string>) {
       // sem como perguntar ao GPT Maker: nenhuma mensagem de paciente há 3 h, entre 8h e 22h, é sinal de canal fora
       const ultimaEntrada = Math.max(0, ...arr.filter((c: any) => c.ultima_de === "user" && c.ultima_em).map((c: any) => Date.parse(c.ultima_em)));
       const h = horaLocal();
-      if (h >= 11 && h < 22 && ultimaEntrada && agora - ultimaEntrada > 3 * 3600000) {
+      const domingo = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(new Date()) === "Sun";
+      if (!domingo && h >= 11 && h < 23 && ultimaEntrada && agora - ultimaEntrada > 60 * 60000) {
         caiu = true;
-        detalhe = "Nenhuma mensagem de paciente chegou nas últimas 3 horas. Confira no GPT Maker (Canais) se o WhatsApp da Bia está conectado.";
+        detalhe = "Nenhuma mensagem de paciente chegou na última 1 hora (desde " + horaBR(new Date(ultimaEntrada)).slice(-5) + "). Confira no IA365 (aba WhatsApp) se o número da Bia está conectado; se não estiver, leia o QR code com o celular da Alinha.";
       }
     }
     res.canal = st.conectado === null ? (caiu ? "suspeito" : "sem_dado") : (st.conectado ? "conectado" : "desconectado");
     if (caiu) {
-      await rpc("abrir_alerta", { p_tipo: "canal", p_chave: "canal", p_titulo: "WhatsApp da Bia parece desconectado", p_detalhe: detalhe });
+      const novo = await rpc("abrir_alerta", { p_tipo: "canal", p_chave: "canal", p_titulo: "WhatsApp da Bia parece desconectado", p_detalhe: detalhe });
+      if (novo) await avisarJuniorAna("⚠️ *WhatsApp da Bia pode ter caído.*\n" + detalhe);
     } else {
       const desde = await rpc("fechar_alerta", { p_chave: "canal" });
-      if (desde) await avisarEquipe("✅ *WhatsApp da Bia voltou a funcionar.*\nEle estava fora desde " + horaBR(new Date(desde))
+      if (desde) await avisarJuniorAna("✅ *WhatsApp da Bia voltou a funcionar.*\nEle estava fora desde " + horaBR(new Date(desde))
         + ".\nMensagens que pacientes mandaram nesse período podem não ter chegado à Bia — vale olhar o celular do canal.");
     }
   }
@@ -1360,6 +1376,124 @@ async function preencherFichas(p: any) {
   return out;
 }
 
+// ---------- recuperar quem faltou (etapa "Faltou"): 1ª mensagem no dia seguinte, 2ª 3 dias depois ----------
+// Aprende com o que funcionou: as mensagens que trouxeram o paciente de volta (reagendou) entram como exemplo no prompt.
+const SYS_FALTOU = "Você é a Bia, da Alinha Face (avaliação cortesia com cirurgião bucomaxilofacial). O paciente tinha consulta marcada e NÃO compareceu. "
+  + "Escreva UMA mensagem de WhatsApp curta (1 ou 2 frases), acolhedora e sem cobrança: nada de 'você faltou', 'não apareceu' ou culpa. "
+  + "Mostre que imprevistos acontecem e ofereça remarcar, terminando com uma pergunta simples (ex.: se prefere esta semana ou a próxima, manhã ou tarde). "
+  + "Chame pelo primeiro nome se souber. Sem link, sem negrito, no máximo 1 emoji. PROIBIDO dizer que já reservou ou marcou horário. "
+  + "Se for a 2ª tentativa, seja ainda mais leve e deixe a porta aberta (ex.: 'quando for um bom momento, é só me chamar'). "
+  + "Leia a conversa: se o paciente já explicou o motivo, já pediu para remarcar, disse que desistiu, pediu para parar, ou a equipe já está tratando disso, NÃO envie (enviar=false). "
+  + "Chame OBRIGATORIAMENTE a ferramenta registrar.";
+async function recuperarFaltosos(p: any) {
+  const agora = new Date();
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(agora);
+  const dia = (iso: string) => Math.floor((Date.parse(hoje) - Date.parse(String(iso).slice(0, 10))) / 86400000);
+  const out = { ok: true, avaliadas: 0, enviadas: 0, puladas: [] as string[] };
+  const r = await dbs(`funil_pacientes?select=id,dados&dados->>etapa=eq.noshow&dados->>dataConsulta=gte.${new Date(agora.getTime() - 15 * 86400000).toISOString().slice(0, 10)}`);
+  const lista: any[] = r.ok ? await r.json() : [];
+  // exemplos que funcionaram: fichas que receberam retomada de falta e voltaram a agendar/comparecer
+  let exemplos = "";
+  try {
+    const ok = await dbs(`funil_pacientes?select=dados&dados->retomadasFalta=not.is.null&dados->>etapa=in.(agendou,compareceu,exames_sol,exames_ok,retorno,proposta)&limit=30`).then((x) => x.ok ? x.json() : []);
+    const txts = (ok as any[]).flatMap((f) => (f.dados?.retomadasFalta || []).map((x: any) => String(x.texto || ""))).filter(Boolean).slice(-4);
+    if (txts.length) exemplos = "\n\nMensagens que JÁ FUNCIONARAM (o paciente voltou e remarcou) — inspire-se no tom, sem copiar:\n- " + txts.join("\n- ");
+  } catch { /* sem exemplos ainda */ }
+  const limite = Math.min(Number(p.limite) || 6, 12);
+  for (const f of lista) {
+    if (out.avaliadas >= limite) break;
+    const d = f.dados || {};
+    if (String(d.demo || "") === "true" || !d.dataConsulta) continue;
+    const feitas: any[] = Array.isArray(d.retomadasFalta) ? d.retomadasFalta.filter((x: any) => String(x.consulta || "") === String(d.dataConsulta)) : [];
+    const desde = dia(d.dataConsulta);
+    if (desde < 1) continue;
+    if (feitas.length === 0 && desde > 7) continue;                       // muito tempo depois: deixa para a equipe
+    if (feitas.length === 1 && dia(feitas[0].em) < 3) continue;           // 2ª só 3 dias depois da 1ª
+    if (feitas.length >= 2) continue;
+    const tel = digitos(d.telefone);
+    if (tel.length < 12 || tel.length > 13) continue;
+    out.avaliadas++;
+    let ms: any[] = [];
+    try { ms = await conversaDoTelefone(tel); } catch { /* sem conversa */ }
+    const ult = ms[ms.length - 1];
+    if (ult && ult.de === "equipe" && Date.now() - Date.parse(ult.em) < 24 * 3600000) { out.puladas.push("equipe falou há pouco"); continue; }
+    if (ult && ult.de === "paciente" && Date.now() - Date.parse(ult.em) < 24 * 3600000) { out.puladas.push("paciente falando agora"); continue; }
+    let x: any = {};
+    try {
+      x = await claudeJSON(SYS_FALTOU + exemplos, "Primeiro nome: " + (String(d.nome || "").split(/\s+/)[0] || "(não sei)") + "\nConsulta perdida: " + d.dataConsulta + " " + (d.horaConsulta || "")
+        + "\nTentativa nº " + (feitas.length + 1) + "\n\nCONVERSA (P = paciente, B = Bia, E = equipe):\n" + linhasConversa(ms).slice(-4000),
+        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600);
+    } catch { continue; }
+    const novo = { ...d };
+    if (!x.enviar || !String(x.texto || "").trim()) {
+      novo.retomadasFalta = [...(Array.isArray(d.retomadasFalta) ? d.retomadasFalta : []), { consulta: d.dataConsulta, em: hoje, pulou: String(x.motivo || "").slice(0, 120) }, { consulta: d.dataConsulta, em: hoje, pulou: "-" }];
+      if (!p.simular) await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dados: novo }) });
+      out.puladas.push(String(x.motivo || "não").slice(0, 60)); continue;
+    }
+    const msg = String(x.texto).replace(/\*/g, "").trim().slice(0, 600);
+    if (p.simular) { out.puladas.push("simulado: " + msg.slice(0, 90)); continue; }
+    try {
+      await ia365(tel, { type: "text", text: msg, authorName: "Bia (remarcar falta)" });
+      novo.retomadasFalta = [...(Array.isArray(d.retomadasFalta) ? d.retomadasFalta : []), { consulta: d.dataConsulta, em: hoje, texto: msg }];
+      novo.historico = [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje, por: "Bia", texto: "Mensagem para remarcar a consulta perdida (" + (feitas.length + 1) + "ª): " + msg.slice(0, 140) }];
+      novo.atualizadoEm = new Date().toISOString();
+      await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Bia (remarcar falta)" }, body: JSON.stringify({ dados: novo }) });
+      const cw = await dbs("funil_whats?select=chat_id&tel8=eq." + so8(tel) + "&order=ultima_em.desc&limit=1").then((r) => r.ok ? r.json() : []);
+      if (cw[0]?.chat_id) await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: cw[0].chat_id, texto: msg, por: "faltou@alinhaface", por_nome: "Bia (remarcar falta)" }) });
+      out.enviadas++;
+    } catch (e) { out.puladas.push("erro envio: " + String((e as Error).message).slice(0, 60)); }
+  }
+  return out;
+}
+
+// ---------- resumo diário (19h) só para o Junior ----------
+async function resumoDiario(teste = false) {
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const amanha = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() + 86400000));
+  const iniUTC = new Date(hoje + "T03:00:00Z").toISOString();
+  const fs: any[] = [];
+  for (let de = 0; ; de += 1000) { const r = await dbs(`funil_pacientes?select=id,dados&offset=${de}&limit=1000`); const a = r.ok ? await r.json() : []; fs.push(...a); if (a.length < 1000) break; }
+  const vivos = fs.filter((f) => String(f.dados?.demo || "") !== "true");
+  const h = (f: any) => (Array.isArray(f.dados?.historico) ? f.dados.historico : []).filter((x: any) => x.data === hoje).map((x: any) => String(x.texto || ""));
+  const novos = vivos.filter((f) => String(f.dados?.criadoEm || "") >= iniUTC).length;
+  const agendou = vivos.filter((f) => h(f).some((t) => /agendou consulta|consulta lançada|marcada para/i.test(t))).length;
+  const consHoje = vivos.filter((f) => f.dados?.dataConsulta === hoje);
+  const compareceu = consHoje.filter((f) => ["compareceu", "exames_sol", "exames_ok", "retorno", "proposta"].includes(f.dados?.etapa)).length;
+  const faltou = consHoje.filter((f) => f.dados?.etapa === "noshow").length;
+  const consAmanha = vivos.filter((f) => f.dados?.dataConsulta === amanha && !["perdido", "noshow"].includes(f.dados?.etapa)).length;
+  const exames = vivos.filter((f) => h(f).some((t) => /exame.*(entreg|recebid|chegou)|resultado/i.test(t))).length;
+  const remarcaram = vivos.filter((f) => h(f).some((t) => /remarc/i.test(t))).length;
+  const conta = async (q: string) => { const r = await dbs(q, { headers: { Prefer: "count=exact", Range: "0-0" } }); return Number((r.headers.get("content-range") || "/0").split("/")[1]) || 0; };
+  const conversas = await conta(`funil_whats?select=chat_id&ultima_em=gte.${iniUTC}&ultima_de=eq.user`);
+  const retomadas = await conta(`funil_whats_envios?select=id&por=eq.retomada@alinhaface&em=gte.${iniUTC}`);
+  const faltaMsgs = await conta(`funil_whats_envios?select=id&por=eq.faltou@alinhaface&em=gte.${iniUTC}`);
+  const transf = await conta(`funil_alertas?select=id&tipo=eq.transferencia&criado_em=gte.${iniUTC}`);
+  const semResp = await conta(`funil_alertas?select=id&tipo=eq.bia_sem_resposta&criado_em=gte.${iniUTC}`);
+  const quedas = await conta(`funil_alertas?select=id&tipo=eq.canal&criado_em=gte.${iniUTC}`);
+  const aguardando = await conta(`funil_whats?select=chat_id&humano=eq.true&ultima_de=eq.user&ultima_em=gte.${new Date(Date.now() - 24 * 3600000).toISOString()}`);
+  const dataBR = hoje.split("-").reverse().slice(0, 2).join("/");
+  const L = [
+    "📊 *Resumo do dia — " + dataBR + "*", "",
+    "👥 " + novos + " lead(s) novo(s) · " + conversas + " conversa(s) com mensagem de paciente",
+    "📅 " + agendou + " consulta(s) agendada(s) hoje" + (remarcaram ? " · " + remarcaram + " remarcação(ões)" : ""),
+    "🩺 Consultas de hoje: " + consHoje.length + (consHoje.length ? " (" + compareceu + " compareceu · " + faltou + " faltou · " + (consHoje.length - compareceu - faltou) + " sem registro)" : ""),
+    "🗓️ Amanhã: " + consAmanha + " consulta(s)",
+    exames ? "🧾 " + exames + " paciente(s) com exame entregue/recebido" : "",
+    "🔁 Retomadas gentis: " + retomadas + (faltaMsgs ? " · remarcar faltas: " + faltaMsgs : ""),
+    "", "*Atenção:*",
+    (aguardando ? "⚠️ " : "✅ ") + aguardando + " paciente(s) com a equipe esperando resposta",
+    (transf ? "🙋 " : "✅ ") + transf + " transferência(s) da Bia para a equipe",
+    (semResp ? "⚠️ " : "✅ ") + semResp + " vez(es) a Bia demorou e foi retomada",
+    (quedas ? "⚠️ " : "✅ ") + quedas + " alerta(s) de WhatsApp parado",
+    "", "Painel: https://funil-alinhaface.pages.dev/painel.html",
+  ].filter((x) => x !== "");
+  const texto = L.join("\n");
+  const cf = await dbs("funil_config?select=v&k=eq.diretor_whatsapp");
+  const tel = cf.ok ? ((await cf.json())[0]?.v || "") : "";
+  if (teste || !tel) return { ok: !!tel, teste, texto };
+  await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ email: "diretor", telefone: tel, tipo: "alerta", texto }) });
+  return { ok: true, texto };
+}
 // ---------- auditoria semanal automática (segunda de manhã): conversas dos últimos 7 dias ----------
 async function auditoriaSemanalPasso() {
   const sem = (() => { const d = new Date(); const j = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return d.getUTCFullYear() + "-" + Math.ceil(((d.getTime() - j.getTime()) / 86400e3 + j.getUTCDay() + 1) / 7); })();
@@ -1436,8 +1570,11 @@ Deno.serve(async (req) => {
   if (p.acao === "preencher_fichas") {
     try { return json(await preencherFichas({ limite: 8 })); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
+  if (p.acao === "resumo_diario") {
+    try { return json(await resumoDiario(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "reengajar") {
-    try { return json(await reengajar({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+    try { const a = await reengajar({}); let b: any = null; if (!a.fora_do_horario) { try { b = await recuperarFaltosos({}); } catch (e) { b = { erro: String((e as Error).message) }; } } return json({ ...a, faltosos: b }); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "auditoria_semanal_passo") {
     try { return json(await auditoriaSemanalPasso()); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
@@ -1488,11 +1625,12 @@ Deno.serve(async (req) => {
           if (!c.humano || !c.tel8 || foraS.has(c.tel8)) continue;               // cirurgiões e contatos ignorados ficam com a equipe
           if (c.ultima_de !== "user" || !c.ultima_em) continue;                   // só paciente esperando
           const espera = Date.now() - Date.parse(c.ultima_em);
-          if (espera < 3 * 60000 || espera > 6 * 3600000) continue;
+          // regra do Junior (02/12): paciente esperando 7 min sem resposta da equipe -> a Bia assume com base na conversa
+          if (espera < 7 * 60000 || espera > 6 * 3600000) continue;
           const t = await ultimaHumana(c.chat_id);
           if (t < 0) continue;                                                    // não deu para conferir
-          if (t === 0 && !foraDoHorario && espera < 30 * 60000) continue;         // transferida agora há pouco: dá tempo da Ana assumir
-          if (t > 0 && Date.now() - t < 12 * 3600000) continue;                   // a equipe está cuidando
+          if (t > Date.parse(c.ultima_em) - 1000) continue;                       // a equipe respondeu depois da última mensagem do paciente
+          void foraDoHorario;
           try {
             await gm(`/chat/${encodeURIComponent(c.chat_id)}/stop-human`, { method: "PUT" }); c.humano = false; devolvidas++;
             if (devolvidas <= 5) emSegundoPlano(biaRetoma(c.chat_id, "Bia (retomou sozinha)"));
@@ -1540,6 +1678,18 @@ Deno.serve(async (req) => {
           }
         } catch { /* tenta de novo na próxima rodada */ }
       }
+      // a Bia não soube responder e disse que vai passar para a equipe: avisa o Junior e a Ana no WhatsApp (1 vez por conversa a cada 6 h)
+      try {
+        const TRANSF = /(vou (te )?(passar|transferir|encaminhar)[^.]{0,40}(ana|equipe|time|atendente|algu[eé]m)|j[aá] te transferi|vou chamar a (ana|equipe)|a equipe (j[aá] )?(vai|vai te) (responder|retornar))/i;
+        for (const c of arr) {
+          if (c.ultima_de !== "assistant" || !c.ultima_em || Date.now() - Date.parse(c.ultima_em) > 5 * 60000) continue;
+          if (!c.tel8 || foraS.has(c.tel8) || !TRANSF.test(String(c.ultima || ""))) continue;
+          const novo = await rpc("abrir_alerta", { p_tipo: "transferencia", p_chave: "transf:" + c.chat_id + ":" + new Date().toISOString().slice(0, 10) + ":" + Math.floor(new Date().getUTCHours() / 6),
+            p_titulo: "Bia passou " + (c.nome || "paciente") + " para a equipe", p_detalhe: c.ultima, p_chat: c.chat_id });
+          if (novo) await avisarJuniorAna("🙋 *A Bia passou um paciente para a equipe*\nPaciente: " + (c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+            + "\nÚltima mensagem da Bia: \"" + String(c.ultima).slice(0, 200) + "\"\nResponda pelo painel: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("transferencia: erro", String(e)); }
       // lead que VOLTOU: conversa antiga (2+ dias) em que o paciente mandou de novo o quiz do site ou a mensagem do anúncio.
       // Marca na ficha e põe na Rotina da Ana (a Bia já responde retomando de onde parou, pelo comportamento dela).
       let voltaram = 0;
@@ -1827,6 +1977,8 @@ Deno.serve(async (req) => {
         }
         return json({ ok: true, total: rec.length, canais: Array.isArray(canais) ? canais.map((x: any) => ({ id: x.id, nome: x.name, tipo: x.type, agente: x.agentId, conectado: x.connected ?? x.status })) : canais, conversas: out });
       }
+      case "faltosos_teste": return json(await recuperarFaltosos({ simular: p.simular !== false, limite: Number(p.limite) || 5 }));
+      case "resumo_diario_teste": return json(await resumoDiario(true));
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
