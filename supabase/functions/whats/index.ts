@@ -109,7 +109,7 @@ async function gm(path: string, init: RequestInit = {}) {
   if (/^\/workspace\/[^/]+\/chats$/.test(u.pathname)) {
     if (q.get("query") || q.get("agentId")) return [];                       // conversas auxiliares do GPT Maker: não existem mais
     return (await paginas("/conversations?status=all", pg, tam))
-      .filter((c: any) => /@s\.whatsapp\.net$/.test(String(c.id || "")) || /^\d{12,13}$/.test(digitos(c.phone)))
+      .filter((c: any) => /@(s\.whatsapp\.net|lid)$/.test(String(c.id || "")) || /^\d{12,15}$/.test(digitos(c.phone)))
       .map(chatGM);
   }
   if ((m = u.pathname.match(/^\/chat\/([^/]+)\/messages$/))) {
