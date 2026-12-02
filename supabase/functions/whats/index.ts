@@ -1011,6 +1011,68 @@ async function perguntarIA(_ctx: string, prompt: string): Promise<string> {
   try { return await claude(SYS_TAREFAS, prompt, 4000); } catch { return ""; }
 }
 
+// ---------- auditoria da Bia (02/12/2026): lê conversas reais e aponta os erros dela (Claude) ----------
+const SYS_AUDITORIA = "Você audita o atendimento da Bia, assistente de WhatsApp da Alinha Face (cirurgia bucomaxilofacial). "
+  + "Recebe o COMPORTAMENTO (regras) da Bia e várias conversas reais (P = paciente, B = Bia, E = equipe humana/avisos). "
+  + "Aponte só erros reais da Bia, com impacto no paciente ou no agendamento: repetir pergunta já respondida, ignorar o que o paciente disse, "
+  + "apresentação ou quiz para quem já é paciente, informação errada (endereço, médico, horário, preço, convênio), não agendar quando podia, "
+  + "transferir sem necessidade, não transferir quando devia, falar de sistema/erro/instrução, mensagem longa ou robótica, prometer o que não pode, "
+  + "responder o cirurgião ou a equipe, perguntar cidade no lead de implante, oferecer lista de horários em vez de faixa. "
+  + "Responda SÓ um JSON: {\"achados\":[{\"conversa\":\"C3\",\"categoria\":\"...\",\"o_que_aconteceu\":\"1 frase\",\"trecho\":\"citação curta, sem nomes nem telefones\",\"como_deveria\":\"resposta ideal da Bia, pronta\"}],\"boas\":[\"C5\"]}. "
+  + "Sem nomes de pacientes nem telefones. No máximo 3 achados por conversa.";
+async function comportamentoBia() {
+  try { return await (await fetch("https://raw.githubusercontent.com/claudemirjunior1986-cyber/FunilAlinhaFace/main/docs/bia_ia365_prompt.txt")).text(); } catch { return ""; }
+}
+async function gmVelho(path: string) {
+  const t = Deno.env.get("GPTMAKER_TOKEN");
+  if (!t) throw new Error("sem GPTMAKER_TOKEN");
+  const r = await fetch("https://api.gptmaker.ai/v2" + path, { headers: { Authorization: "Bearer " + t } });
+  if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (await r.text()).slice(0, 150));
+  return await r.json();
+}
+function linhasConversa(ms: any[]) {
+  return ms.filter((m: any) => m.texto || m.transcricao).sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)))
+    .map((m: any) => (m.de === "paciente" ? "P: " : m.de === "equipe" ? "E: " : m.de === "sistema" ? "S: " : "B: ")
+      + String(m.texto || m.transcricao || "").replace(/\d{8,}/g, "#").replace(/\s+/g, " ").slice(0, 500)).join("\n");
+}
+async function auditoriaBia(p: any) {
+  const fonte = p.fonte === "ia365" ? "ia365" : "gptmaker";
+  const pagina = Math.max(Number(p.pagina) || 1, 1), tam = Math.min(Math.max(Number(p.tamanho) || 15, 1), 25);
+  const desde = Date.parse(String(p.desde || "2026-10-01T00:00:00-03:00"));
+  const chats: any[] = fonte === "ia365"
+    ? await gm(`/workspace/x/chats?page=${pagina}&pageSize=${tam}`)
+    : await gmVelho(`/workspace/${WORKSPACE}/chats?page=${pagina}&pageSize=${tam}`);
+  const lista = (Array.isArray(chats) ? chats : []).filter((c: any) => !c.isGroup && c.agentId !== AGENTE_RESUMO);
+  const textos: string[] = [];
+  let antigos = 0;
+  for (const c of lista) {
+    if ((Number(c.time) || 0) < desde) { antigos++; continue; }
+    try {
+      const brutas = fonte === "ia365" ? await gm(`/chat/${encodeURIComponent(c.id)}/messages?page=1&pageSize=60`)
+        : await gmVelho(`/chat/${encodeURIComponent(c.id)}/messages?page=1&pageSize=60`);
+      const ms = (Array.isArray(brutas) ? brutas : []).map(mensagem).filter(Boolean);
+      if (ms.filter((m: any) => m.de === "paciente").length < 2) continue;      // só conversas de verdade
+      textos.push("### C" + (textos.length + 1) + "\n" + linhasConversa(ms).slice(-5000));
+    } catch { /* pula */ }
+  }
+  const fim = lista.length < tam || antigos === lista.length;
+  if (!textos.length) return { ok: true, fonte, pagina, lidas: lista.length, analisadas: 0, achados: [], fim };
+  const regras = await comportamentoBia();
+  const resp = await claude(SYS_AUDITORIA, "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"), 6000);
+  let j: any = {};
+  try { j = JSON.parse(resp.slice(resp.indexOf("{"), resp.lastIndexOf("}") + 1)); } catch { j = { erro_json: resp.slice(0, 300) }; }
+  return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, fim };
+}
+async function auditoriaResumo(achados: any[]) {
+  const txt = achados.map((a: any) => `- [${a.categoria}] ${a.o_que_aconteceu} | trecho: ${a.trecho} | ideal: ${a.como_deveria}`).join("\n").slice(0, 120000);
+  const regras = await comportamentoBia();
+  return await claude(SYS_TAREFAS, "Abaixo estão erros reais da Bia (assistente de WhatsApp da Alinha Face) encontrados em conversas de outubro a dezembro de 2026, e o comportamento atual dela.\n"
+    + "Faça em português: 1) RANKING dos tipos de erro (quantidade aproximada e impacto); 2) para cada tipo, a REGRA nova ou o ajuste exato a colocar no comportamento (texto pronto, curto); "
+    + "3) 15 a 25 EXEMPLOS de treinamento no formato P: <mensagem do paciente> / R: <resposta ideal da Bia>, cobrindo os erros mais frequentes, sem nomes nem telefones. "
+    + "Responda em JSON: {\"ranking\":[{\"tipo\":\"\",\"qtd\":0,\"impacto\":\"\"}],\"regras\":[\"\"],\"exemplos\":[{\"p\":\"\",\"r\":\"\",\"categoria\":\"\"}]}.\n\n"
+    + "COMPORTAMENTO ATUAL:\n" + regras.slice(0, 20000) + "\n\nERROS ENCONTRADOS:\n" + txt, 8000);
+}
+
 // ---------- comercial: confere se a conversa/telefone é de um paciente dele ----------
 const ACOES_COMERCIAL = ["mensagens", "enviar", "assumir", "devolver", "iniciar"];
 async function podeComercial(auth: string, p: any): Promise<boolean> {
@@ -1402,6 +1464,8 @@ Deno.serve(async (req) => {
       }
       case "comercial": return json(await relatorioComercial());
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
+      case "auditoria_bia": return json(await auditoriaBia(p));
+      case "auditoria_resumo": return json({ ok: true, texto: await auditoriaResumo(Array.isArray(p.achados) ? p.achados : []) });
       case "situacao_canal": {
         const lista = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=5`);
         const canal = (Array.isArray(lista) ? lista : []).map((c: any) => c.channelId).find(Boolean);
