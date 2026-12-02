@@ -107,7 +107,9 @@ async function waLerTabela(){
     c.visto_em = g.map(x=>x.visto_em||"").sort().pop() || null;
     return c;
   });
-  WA.chats = new Map(juntas.concat(soltas).map(c=>[c.chat_id, c]));
+  // conversas que o IA365 trouxe do celular sem nenhuma mensagem (só o contato): não aparecem
+  const vazia = c => /^\d+@(s\.whatsapp\.net|lid)$/.test(c.chat_id) && !c.ultima && !c.ultima_de && !(c.velhos||[]).length;
+  WA.chats = new Map(juntas.concat(soltas).filter(c=>!vazia(c)).map(c=>[c.chat_id, c]));
   WA.carregou = true;
   waBadge();
   if(modo === "whats") waRenderLista();
