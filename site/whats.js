@@ -89,7 +89,25 @@ async function waLerTabela(){
   }catch(e){ WA.ignorados = WA.ignorados || new Set(); }
   linhas.forEach(c=>{ c.ignorado = WA.ignorados.has(c.tel8); });
   // só conversas do WhatsApp (as do agente de resumo de consultas não têm telefone)
-  WA.chats = new Map(linhas.filter(c=>c.telefone).map(c=>[c.chat_id, c]));
+  // o mesmo paciente pode ter 2 linhas: a conversa antiga do GPT Maker e a nova do IA365.
+  // junta pelo telefone: fica a mais recente, com o nome/foto que existir e a lista das antigas (para o histórico)
+  const porTel = new Map(), soltas = [];
+  for(const c of linhas.filter(c=>c.telefone)){
+    if(!c.tel8){ soltas.push(c); continue; }
+    (porTel.get(c.tel8) || porTel.set(c.tel8, []).get(c.tel8)).push(c);
+  }
+  const nomeBom = n => n && !/^alinha\s*face$/i.test(String(n).trim());
+  const juntas = [...porTel.values()].map(g=>{
+    g.sort((a,b)=>String(b.ultima_em||"").localeCompare(String(a.ultima_em||"")));
+    const c = Object.assign({}, g[0]);
+    c.velhos = g.slice(1).map(x=>x.chat_id);
+    if(!nomeBom(c.nome)) c.nome = (g.find(x=>nomeBom(x.nome))||{}).nome || c.nome;
+    if(!c.foto) c.foto = (g.find(x=>x.foto)||{}).foto || null;
+    if(!c.ultima) c.ultima = (g.find(x=>x.ultima)||{}).ultima || "";
+    c.visto_em = g.map(x=>x.visto_em||"").sort().pop() || null;
+    return c;
+  });
+  WA.chats = new Map(juntas.concat(soltas).map(c=>[c.chat_id, c]));
   WA.carregou = true;
   waBadge();
   if(modo === "whats") waRenderLista();
@@ -261,7 +279,7 @@ async function waAbrir(chatId, textoPronto){
 async function waCarregarMensagens(silencioso){
   const id = WA.aberto; if(!id) return;
   try{
-    const r = await waChamar({ acao:"mensagens", chatId:id, pagina:1 });
+    const r = await waChamar({ acao:"mensagens", chatId:id, velhos:(WA.chats.get(id)||{}).velhos||[], pagina:1 });
     if(WA.aberto !== id) return;
     const antes = WA.msgs.length ? WA.msgs[WA.msgs.length-1].id : null;
     // mantém páginas antigas já carregadas e troca só a mais recente
@@ -278,7 +296,7 @@ async function waCarregarMensagens(silencioso){
 async function waMaisAntigas(){
   const id = WA.aberto; if(!id) return;
   try{
-    const r = await waChamar({ acao:"mensagens", chatId:id, pagina: WA.pagina+1 });
+    const r = await waChamar({ acao:"mensagens", chatId:id, velhos:(WA.chats.get(id)||{}).velhos||[], pagina: WA.pagina+1 });
     if(WA.aberto !== id) return;
     WA.pagina++; WA.temMais = r.temMais;
     const ids = new Set(WA.msgs.map(m=>m.id));

@@ -1515,9 +1515,13 @@ Deno.serve(async (req) => {
         // IA365 (desde 01/12) + histórico antigo do GPT Maker (conversas que vieram de lá), em ordem cronológica
         let lista: any[] = [];
         try { lista = await gm(`/chat/${encodeURIComponent(p.chatId)}/messages?page=${pg}&pageSize=50`); } catch { lista = []; }
+        // ids do IA365: "5511…@s.whatsapp.net" ou "123…@lid"; o resto é conversa antiga do GPT Maker
+        const doIA365 = (id: string) => /^\d+@(s\.whatsapp\.net|lid)$/.test(id);
+        const velhos = [String(p.chatId), ...(Array.isArray(p.velhos) ? p.velhos.map(String) : [])]
+          .filter((id, i, a) => id && !doIA365(id) && a.indexOf(id) === i).slice(0, 3);
         let antigas: any[] = [];
-        if (!String(p.chatId).includes("@")) {
-          try { const v = await gmVelho(`/chat/${encodeURIComponent(p.chatId)}/messages?page=${pg}&pageSize=50`); antigas = Array.isArray(v) ? v : []; } catch { antigas = []; }
+        for (const id of velhos) {
+          try { const v = await gmVelho(`/chat/${encodeURIComponent(id)}/messages?page=${pg}&pageSize=50`); if (Array.isArray(v)) antigas.push(...v); } catch { /* sem histórico antigo */ }
         }
         const vistos = new Set<string>();
         const arr: any[] = [...antigas, ...(Array.isArray(lista) ? lista : [])].map(mensagem).filter(Boolean)
