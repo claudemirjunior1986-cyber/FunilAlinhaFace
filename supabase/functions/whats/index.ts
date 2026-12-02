@@ -1177,6 +1177,8 @@ const SYS_RETOMADA = "Você é a Bia, da Alinha Face (avaliação cortesia com c
   + "Regras: gentil, leve, sem pressão, sem urgência, sem 'última chance', sem prazo de cortesia, sem link, sem negrito. 1 ou 2 frases curtas, no máximo 1 emoji, chame pelo primeiro nome se souber. "
   + "Continue EXATAMENTE de onde parou (ex.: se a Bia perguntou a cidade, retome isso; se ofereceu horários, ofereça ver novos horários; se o paciente perguntou algo e ficou sem resposta, responda primeiro). "
   + "Termine com uma pergunta simples, fácil de responder. Não repita a mensagem anterior da Bia nem a apresentação. "
+  + "PROIBIDO dizer que reservou, separou, marcou ou agendou qualquer horário: aqui você não agenda. Se a conversa parou na escolha de horário, pergunte só se a pessoa quer que você veja os horários livres de novo. "
+  + "Não dê informação nova (preço, endereço, médico, cobertura). Alinha Implantes (dentes, dentadura, implante, protocolo): NUNCA pergunte cidade ou estado; retome a pergunta do quiz em que parou ou pergunte se quer continuar. "
   + "NÃO envie (enviar=false) se: o paciente recusou, disse que vai pensar/ver depois/outro momento, pediu para parar, já agendou ou foi encaminhado, a conversa é com médico/equipe/fornecedor, é assunto fora da clínica, número errado, ou a última mensagem foi da equipe. "
   + "Chame OBRIGATORIAMENTE a ferramenta registrar.";
 async function reengajar(p: any) {
