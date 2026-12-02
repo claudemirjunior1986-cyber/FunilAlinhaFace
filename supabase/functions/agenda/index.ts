@@ -13,7 +13,7 @@
 //   hora        (agendar) horário escolhido: 14:00, 14h...
 //   nome        (agendar) nome do paciente
 //   telefone    (agendar) WhatsApp do paciente (variável do contato no GPT Maker)
-//   chat_id     (agendar) id da conversa no GPT Maker (opcional)
+//   chat_id     (agendar) id da conversa no IA365 ({{conversation_id}}, opcional)
 //   observacao  (agendar) queixa principal, em poucas palavras (opcional)
 //
 // Regra de distribuição (decidida pelo Claudemir, out/2026):
@@ -122,27 +122,29 @@ function quizDe(textos: string[]): string {
   if (linhas.length) return linhas.join("\n");
   return t.replace(/\s+/g, " ").slice(0, 500);
 }
-async function textosDoPaciente(chatId: string): Promise<string[]> {
-  const tk = Deno.env.get("GPTMAKER_TOKEN");
-  if (!tk || !chatId) return [];
+// Conversa no IA365 (desde 01/12/2026): aceita o id da conversa ou o telefone com 55. Chave: segredo IA365_API_KEY.
+const IA365_BASE = "https://app.ia365.com.br/api/v1/agents/f31c4c00-a7ac-4bd7-834d-944bbbad912c";
+function convDe(tel: string, chatId: string) {
+  let t = String(tel || "").replace(/\D/g, "");
+  if (t.length === 10 || t.length === 11) t = "55" + t;
+  return t.length >= 12 ? t : String(chatId || "");
+}
+async function mensagensIA365(conv: string): Promise<any[]> {
+  const k = Deno.env.get("IA365_API_KEY");
+  if (!k || !conv) return [];
   try {
-    const r = await fetch(`https://api.gptmaker.ai/v2/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=50`,
-      { headers: { Authorization: "Bearer " + tk } });
-    const l = r.ok ? await r.json() : [];
-    return (Array.isArray(l) ? l : []).filter((m: any) => m.role === "user" && m.text).map((m: any) => String(m.text));
+    const r = await fetch(`${IA365_BASE}/conversations/${encodeURIComponent(conv)}/messages?limit=100`, { headers: { "x-api-key": k } });
+    const j = r.ok ? await r.json() : null;
+    return Array.isArray(j?.data) ? j.data : [];
   } catch { return []; }
 }
-async function mensagensDoChat(chatId: string): Promise<{ de: string; texto: string }[]> {
-  const tk = Deno.env.get("GPTMAKER_TOKEN");
-  if (!tk || !chatId) return [];
-  try {
-    const r = await fetch(`https://api.gptmaker.ai/v2/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=100`,
-      { headers: { Authorization: "Bearer " + tk } });
-    const l = r.ok ? await r.json() : [];
-    return (Array.isArray(l) ? l : []).filter((m: any) => m.text && m.type !== "TOOL_CALLS")
-      .sort((a: any, b: any) => (a.time || 0) - (b.time || 0))
-      .map((m: any) => ({ de: m.role === "user" ? "p" : "b", texto: String(m.text) }));
-  } catch { return []; }
+async function textosDoPaciente(conv: string): Promise<string[]> {
+  return (await mensagensIA365(conv)).filter((m: any) => m.from === "customer" && m.text).map((m: any) => String(m.text));
+}
+async function mensagensDoChat(conv: string): Promise<{ de: string; texto: string }[]> {
+  return (await mensagensIA365(conv)).filter((m: any) => m.text && m.from !== "system")
+    .sort((a: any, b: any) => String(a.at).localeCompare(String(b.at)))
+    .map((m: any) => ({ de: m.from === "customer" ? "p" : "b", texto: String(m.text) }));
 }
 // resposta do paciente logo depois de uma pergunta da Bia que case com o padrão
 function respostaA(ms: { de: string; texto: string }[], pergunta: RegExp) {
@@ -546,7 +548,7 @@ Deno.serve(async (req) => {
     // A função "whats" percebe e chama isto; aqui o caso é montado a partir da conversa.
     if (acao === "presencial_auto") {
       const chatId = p.chat_id || await chatPorTelefone(p.telefone || "");
-      const ms = await mensagensDoChat(chatId);
+      const ms = await mensagensDoChat(convDe(p.telefone || "", chatId));
       if (!ms.length) return json({ ok: false, motivo: "sem_conversa" });
       const pac = ms.filter((m) => m.de === "p").map((m) => m.texto);
       const cidade = respostaA(ms, /cidade|estado|onde (voc[eê] )?mora/i);
@@ -579,7 +581,7 @@ Deno.serve(async (req) => {
       const tel = p.telefone || p.contact_phone || p.phone || "";
       if (!tel) return json({ ok: false, instrucao: "Faltou o telefone do contato na configuração da intenção. Transfira para a Ana Clara." });
       const chatId = p.chat_id || await chatPorTelefone(tel);
-      const quiz = quizDe(await textosDoPaciente(chatId));
+      const quiz = quizDe(await textosDoPaciente(convDe(tel, chatId)));
       const res = await rpc("encaminhar_presencial", {
         p_email: med.email, p_medico: med.nome, p_nome: p.nome || "", p_telefone: tel, p_chat_id: chatId || null,
         p_local: local, p_preferencia: p.preferencia || p.preferencia_horario || "", p_resumo: p.resumo || p.observacao || "", p_quiz: quiz,

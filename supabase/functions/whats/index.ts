@@ -1,4 +1,4 @@
-// Função "whats": ponte entre o painel e o WhatsApp da Bia.
+// Função "whats": ponte entre o painel e o WhatsApp da Bia (IA365 desde 02/12/2026; gm() traduz os caminhos antigos do GPT Maker).
 // 01/12/2026: envios (avisos, lembretes, régua, painel, voucher) passaram para o IA365 (segredo IA365_API_KEY).
 // O que ainda usa o GPT Maker (ler conversas, assumir/devolver, sincronizar) para de funcionar até o IA365 ter API para isso.
 // A chave do GPT Maker fica guardada como segredo GPTMAKER_TOKEN no Supabase,
@@ -37,18 +37,97 @@ const CORS = {
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
+// ---------- IA365 no lugar do GPT Maker (02/12/2026) ----------
+// O código antigo chamava a API do GPT Maker por gm(caminho). Agora gm() traduz esses caminhos para a API do
+// IA365 (endpoints pedidos pelo funil e entregues em 02/12) e devolve os dados no formato que o resto do código já usa.
+const IA365_BASE = "https://app.ia365.com.br/api/v1/agents/f31c4c00-a7ac-4bd7-834d-944bbbad912c";
+let leiturasIA = 0;   // limite do IA365: 60 leituras/min por chave — cada execução usa no máximo 45
+async function ia(path: string, init: RequestInit = {}, leitura = false) {
+  const k = Deno.env.get("IA365_API_KEY");
+  if (!k) throw new Error("sem_chave");
+  if (leitura && ++leiturasIA > 45) throw new Error("IA365: limite de leituras desta rodada");
+  for (let t = 0; t < 2; t++) {
+    const r = await fetch(IA365_BASE + path, { ...init, headers: { "x-api-key": k, "Content-Type": "application/json", ...(init.headers || {}) } });
+    const txt = await r.text();
+    if (r.status === 429 && t === 0) { await espera(Math.min(Number(r.headers.get("Retry-After")) || 3, 8) * 1000); continue; }
+    let corpo: any = null;
+    try { corpo = txt ? JSON.parse(txt) : null; } catch { corpo = txt; }
+    if (!r.ok) throw new Error("IA365 " + r.status + ": " + (corpo?.error || String(txt).slice(0, 200)));
+    return corpo;
+  }
+}
+const msDe = (s: unknown) => (s ? Date.parse(String(s)) || 0 : 0);
+const digitos = (t: unknown) => String(t || "").replace(/\D/g, "");
+function chatGM(c: any) {
+  const lm = c?.last_message || {};
+  return {
+    id: c.id, whatsappPhone: c.phone || digitos(String(c.id).split("@")[0]), name: c.name || "", userName: c.name || "",
+    picture: c.picture || null, conversation: lm.text || "", role: !lm.from ? null : lm.from === "customer" ? "user" : "assistant",
+    time: msDe(lm.at || c.updated_at), humanTalk: c.status === "human" || c.status === "waiting", unReadCount: Number(c.unread) || 0,
+    createdAt: msDe(c.created_at), channelId: "ia365", agentId: AGENTE_BIA, isGroup: false, status: c.status,
+  };
+}
+function msgGM(m: any) {
+  const tipo = String(m.type || "text").toUpperCase();
+  return {
+    id: m.id, role: m.from === "customer" ? "user" : m.from === "system" ? "system" : "assistant",
+    userName: m.from === "human" ? (m.author_name || "Equipe") : m.from === "api" ? (m.author_name || "Funil") : null,
+    type: tipo, text: m.text || "", time: msDe(m.at),
+    imageUrl: tipo === "IMAGE" ? m.media_url : null, audioUrl: tipo === "AUDIO" ? m.media_url : null,
+    documentUrl: tipo === "DOCUMENT" || tipo === "VIDEO" ? m.media_url : null, fileName: m.file_name || null,
+    midiaContent: m.transcription || null,
+  };
+}
+async function paginas(path: string, pagina: number, tamanho: number) {
+  const lim = Math.min(Math.max(tamanho, 1), 100);
+  let cursor = "", dados: any[] = [];
+  for (let pg = 1; pg <= pagina; pg++) {
+    const j = await ia(path + (path.includes("?") ? "&" : "?") + "limit=" + lim + (cursor ? (path.includes("/messages") ? "&before=" : "&cursor=") + encodeURIComponent(cursor) : ""), {}, true);
+    dados = Array.isArray(j?.data) ? j.data : [];
+    cursor = j?.next_cursor || "";
+    if (pg < pagina && !cursor) return [];
+  }
+  return dados;
+}
+// telefone da conversa (para o envio): id "5571...@s.whatsapp.net" ou, para conversas antigas, o telefone gravado no funil
+async function telDaConversa(id: string) {
+  if (id.includes("@")) return digitos(id.split("@")[0]);
+  if (/^\d{12,13}$/.test(id)) return id;
+  const SR = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const r = await fetch(SB_URL + "/rest/v1/funil_whats?select=telefone&chat_id=eq." + encodeURIComponent(id) + "&limit=1", { headers: { apikey: SR, Authorization: "Bearer " + SR } });
+  const t = r.ok ? digitos((await r.json())[0]?.telefone) : "";
+  if (t.length < 12) throw new Error("não achei o telefone desta conversa");
+  return t;
+}
+const idConv = async (id: string) => encodeURIComponent(id.includes("@") || /^\d{12,13}$/.test(id) ? id : await telDaConversa(id));
 async function gm(path: string, init: RequestInit = {}) {
-  const token = Deno.env.get("GPTMAKER_TOKEN");
-  if (!token) throw new Error("sem_chave");
-  const r = await fetch(API + path, {
-    ...init,
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(init.headers || {}) },
-  });
-  const txt = await r.text();
-  let corpo: any = null;
-  try { corpo = txt ? JSON.parse(txt) : null; } catch { corpo = txt; }
-  if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (corpo?.error || String(txt).slice(0, 200)));
-  return corpo;
+  const u = new URL("http://x" + path);
+  const q = u.searchParams, pg = Number(q.get("page")) || 1, tam = Number(q.get("pageSize")) || 50;
+  const metodo = String(init.method || "GET").toUpperCase();
+  const corpo: any = init.body ? JSON.parse(String(init.body)) : {};
+  let m: RegExpMatchArray | null;
+  if (/^\/workspace\/[^/]+\/chats$/.test(u.pathname)) {
+    if (q.get("query") || q.get("agentId")) return [];                       // conversas auxiliares do GPT Maker: não existem mais
+    return (await paginas("/conversations?status=all", pg, tam)).map(chatGM);
+  }
+  if ((m = u.pathname.match(/^\/chat\/([^/]+)\/messages$/))) {
+    return (await paginas("/conversations/" + await idConv(decodeURIComponent(m[1])) + "/messages", pg, tam)).map(msgGM);
+  }
+  if ((m = u.pathname.match(/^\/chat\/([^/]+)\/(start-human|stop-human)$/))) {
+    return await ia("/conversations/" + await idConv(decodeURIComponent(m[1])) + (m[2] === "start-human" ? "/human" : "/ai"), { method: "POST", body: "{}" });
+  }
+  if ((m = u.pathname.match(/^\/chat\/([^/]+)\/send-message$/))) {
+    const to = await telDaConversa(decodeURIComponent(m[1]));
+    if (corpo.document) return await ia("/messages", { method: "POST", body: JSON.stringify({ to, type: "document", mediaUrl: corpo.document, fileName: corpo.documentName, caption: corpo.message || undefined }) });
+    if (corpo.image) return await ia("/messages", { method: "POST", body: JSON.stringify({ to, type: "image", mediaUrl: corpo.image, caption: corpo.message || undefined }) });
+    return await ia("/messages", { method: "POST", body: JSON.stringify({ to, type: "text", text: String(corpo.message || "").slice(0, 4000) }) });
+  }
+  if (/^\/channel\/[^/]+\/start-conversation$/.test(u.pathname)) {
+    return await ia("/messages", { method: "POST", body: JSON.stringify({ to: telBR(corpo.phone), type: "text", text: String(corpo.message || "").slice(0, 4000) }) });
+  }
+  if (/^\/chat\/[^/]+$/.test(u.pathname) && metodo === "DELETE") return {};    // apagar conversa auxiliar: nada a fazer
+  if (/^\/workspace\/[^/]+$/.test(u.pathname)) return {};
+  throw new Error("recurso do GPT Maker sem equivalente no IA365: " + u.pathname);
 }
 
 // ---------- IA365 (desde 01/12/2026 a Bia roda no IA365; o GPT Maker foi encerrado) ----------
@@ -112,55 +191,9 @@ async function biaRetoma(chatId: string, quem = "Bia") {
   return await biaRetomaAgora(chatId, quem);
 }
 async function biaRetomaAgora(chatId: string, quem: string) {
-  const brutas = await gm(`/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=40`);
-  const ms = (Array.isArray(brutas) ? brutas : []).map(mensagem).filter(Boolean)
-    .filter((m: any) => m.de !== "sistema" && (m.texto || m.transcricao))
-    .sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
-  if (!ms.length || ms[ms.length - 1].de !== "paciente") return { ok: false, motivo: "nada_pendente" };
-  const linhas = ms.slice(-24).map((m: any) => (m.de === "paciente" ? "Paciente" : m.de === "equipe" ? `Equipe (${m.quem || "humano"})` : "Bia")
-    + ": " + String(m.texto || m.transcricao || "").replace(/\s+/g, " ").slice(0, 600));
-  const ctx = "RT" + chatId.slice(-10) + Date.now();
-  const prompt = "[RETOMADA DE CONVERSA DO WHATSAPP]\nEsta conversa estava com a equipe humana e voltou para você agora. "
-    + "Leia o histórico abaixo (do mais antigo para o mais novo) e responda, como a Bia e seguindo todas as suas regras, "
-    + "à(s) última(s) mensagem(ns) do paciente que ainda não foram respondidas. Continue a conversa de onde parou, sem se apresentar de novo "
-    + "e sem repetir o que a equipe já disse. Escreva SOMENTE o texto da mensagem que será enviada ao paciente.\n\nHistórico:\n" + linhas.join("\n");
-  const r = await gm(`/agent/${AGENTE_BIA}/conversation`, { method: "POST", body: JSON.stringify({ contextId: ctx, chatName: ctx, prompt }) });
-  let texto = String(r?.message || "").trim();
-  let tmp: string | null = null;
-  for (let t = 0; t < 15 && !texto; t++) {
-    await espera(3000);
-    try {
-      const cs = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${ctx}`);
-      const c = (Array.isArray(cs) ? cs : []).find((x: any) => x.name === ctx);
-      if (!c) continue;
-      tmp = c.id;
-      const rs = await gm(`/chat/${c.id}/messages?page=1&pageSize=5`);
-      const a = (Array.isArray(rs) ? rs : []).find((m: any) => m.role === "assistant" && String(m.text || "").trim());
-      if (a) texto = String(a.text).trim();
-    } catch { /* tenta de novo */ }
-  }
-  // apaga a conversa auxiliar
-  try {
-    if (!tmp) { const cs = await gm(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${ctx}`); tmp = (Array.isArray(cs) ? cs : []).find((x: any) => x.name === ctx)?.id || null; }
-    if (tmp) await gm(`/chat/${tmp}`, { method: "DELETE" });
-  } catch { /* ok */ }
-  if (!texto) return { ok: false, motivo: "sem_resposta" };
-  // enquanto a resposta era escrita, a Bia (GPT Maker) ou a equipe pode ter respondido: confere antes de enviar
-  try {
-    const ag = await gm(`/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=10`);
-    const ul = (Array.isArray(ag) ? ag : []).map(mensagem).filter(Boolean)
-      .filter((m: any) => m.de !== "sistema" && (m.texto || m.transcricao))
-      .sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
-    if (ul.length && ul[ul.length - 1].de !== "paciente") return { ok: false, motivo: "ja_respondida" };
-  } catch { /* segue */ }
-  await gm(`/chat/${encodeURIComponent(chatId)}/send-message`, { method: "POST", body: JSON.stringify({ message: texto.slice(0, 3000) }) });
-  try {
-    const SR = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    await fetch(SB_URL + "/rest/v1/funil_whats_envios", { method: "POST",
-      headers: { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json", Prefer: "return=minimal" },
-      body: JSON.stringify({ chat_id: chatId, texto: texto.slice(0, 2000), por: "bia@alinhaface", por_nome: quem }) });
-  } catch { /* só para o histórico */ }
-  return { ok: true, texto };
+  // IA365: devolver com respond_pending faz a Bia responder a última mensagem do paciente, se ficou sem resposta
+  await ia("/conversations/" + await idConv(chatId) + "/ai", { method: "POST", body: JSON.stringify({ respond_pending: true }) });
+  return { ok: true, quem };
 }
 const emSegundoPlano = (p: Promise<unknown>) => {
   const er = (globalThis as any).EdgeRuntime;
@@ -253,7 +286,7 @@ async function processarAvisos() {
     try {
       const tel = telBR(a.telefone);
       const t8 = tel.slice(-8);
-      await ia365Texto(tel, String(a.texto || ""));
+      await ia365(tel, { type: "text", text: String(a.texto || "").slice(0, 4000), pauseAI: !doPaciente, authorName: String(a.tipo || "").startsWith("lembrete") ? "Lembrete automático" : "Aviso automático" });
       const cw = await db("funil_whats?select=chat_id&tel8=eq." + t8 + "&limit=1");
       const chatId: string | null = cw.ok ? ((await cw.json())[0]?.chat_id || null) : null;
       if (chatId) {
@@ -1002,6 +1035,7 @@ async function telDoChat(auth: string, chatId: string) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  leiturasIA = 0;
   if (req.method !== "POST") return json({ erro: "use POST" }, 405);
 
   // fila de avisos aos cirurgiões: chamado pelo agendador do banco a cada minuto.
@@ -1031,7 +1065,7 @@ Deno.serve(async (req) => {
           const env = await dbs(`funil_whats_envios?select=texto&chat_id=eq.${encodeURIComponent(chatId)}&por=in.(avisos@alinhaface,bia@alinhaface)&order=em.desc&limit=30`)
             .then((r) => r.ok ? r.json() : []).catch(() => []);
           const auto = new Set((env as any[]).map((x) => String(x.texto || "").trim().slice(0, 120)));
-          return ms.filter((m: any) => m.de === "equipe" && m.em && !auto.has(String(m.texto || "").trim().slice(0, 120)))
+          return ms.filter((m: any) => m.de === "equipe" && m.em && !/^(Lembrete automático|Aviso automático|Funil)$/.test(String(m.quem || "")) && !auto.has(String(m.texto || "").trim().slice(0, 120)))
             .map((m: any) => Date.parse(m.em)).sort((a: number, b: number) => b - a)[0] || 0;
         } catch { return -1; }
       };
@@ -1231,7 +1265,7 @@ Deno.serve(async (req) => {
         if (!p.chatId || !texto) return json({ erro: "falta conversa ou texto" }, 400);
         if (texto.length > 4000) return json({ erro: "mensagem longa demais" }, 400);
         const id = encodeURIComponent(p.chatId);
-        await ia365Texto(await telDoChat(auth, p.chatId), texto);
+        await ia365(await telDoChat(auth, p.chatId), { type: "text", text: texto.slice(0, 4000), pauseAI: true, authorName: String(eu.email || "Equipe") });
         await registrarEnvio(auth, p.chatId, texto, eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
           method: "PATCH",
@@ -1250,9 +1284,9 @@ Deno.serve(async (req) => {
         const legenda = String(p.legenda || "").trim().slice(0, 1000);
         const telA = await telDoChat(auth, p.chatId);
         if (p.tipo === "documento") {
-          await ia365(telA, { type: "document", mediaUrl: url, fileName: String(p.nome || "documento.pdf").slice(0, 120), caption: legenda || undefined });
+          await ia365(telA, { pauseAI: true, type: "document", mediaUrl: url, fileName: String(p.nome || "documento.pdf").slice(0, 120), caption: legenda || undefined });
         } else {
-          await ia365(telA, { type: "image", mediaUrl: url, caption: legenda || undefined });
+          await ia365(telA, { pauseAI: true, type: "image", mediaUrl: url, caption: legenda || undefined });
         }
         await registrarEnvio(auth, p.chatId, legenda || String(p.nome || "arquivo"), eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
