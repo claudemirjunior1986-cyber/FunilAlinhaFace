@@ -1812,6 +1812,19 @@ Deno.serve(async (req) => {
       case "comercial": return json(await relatorioComercial());
       case "analise_ia": return json(await analiseIA(String(eu.email || "")));
       case "auditoria_bia": return json(await auditoriaBia(p));
+      case "gpt_recentes": {   // diagnóstico: conversas que ainda chegam pelo GPT Maker
+        const desde = Date.now() - (Number(p.horas) || 48) * 3600e3;
+        const chats: any[] = await gmVelho(`/workspace/${WORKSPACE}/chats?page=1&pageSize=60`);
+        let canais: any = null; try { canais = await gmVelho(`/workspace/${WORKSPACE}/channels`); } catch (e) { canais = String((e as Error).message).slice(0, 100); }
+        const rec = (Array.isArray(chats) ? chats : []).filter((c: any) => (Number(c.time) || 0) >= desde);
+        const out: any[] = [];
+        for (const c of rec.slice(0, 25)) {
+          let ms: any[] = []; try { ms = (await gmVelho(`/chat/${encodeURIComponent(c.id)}/messages?page=1&pageSize=20`)).map(mensagem).filter(Boolean); } catch { /* */ }
+          out.push({ id: String(c.id).slice(0, 40), nome: c.name || c.userName, agente: c.agentId, canal: c.channelId, humano: !!c.humanTalk, em: iso(c.time),
+            paciente: ms.filter((m: any) => m.de === "paciente").length, bia: ms.filter((m: any) => m.de === "bia").length, equipe: ms.filter((m: any) => m.de === "equipe").length });
+        }
+        return json({ ok: true, total: rec.length, canais: Array.isArray(canais) ? canais.map((x: any) => ({ id: x.id, nome: x.name, tipo: x.type, agente: x.agentId, conectado: x.connected ?? x.status })) : canais, conversas: out });
+      }
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
