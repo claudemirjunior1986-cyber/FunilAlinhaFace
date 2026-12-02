@@ -610,7 +610,7 @@ Deno.serve(async (req) => {
     const tel = p.telefone || p.contact_phone || p.phone || "";
     const res = await rpc("cancelar_consulta", { p_telefone: tel, p_motivo: p.observacao || p.motivo || "" });
     if (!res?.ok) return json({ ok: false, motivo: res?.motivo,
-      instrucao: res?.motivo === "sem_consulta_marcada" ? "Não encontrei consulta futura marcada para esse número. Pergunte o nome completo e a data da consulta e diga que a equipe vai conferir." : "Não consegui desmarcar agora. Diga que a equipe vai confirmar o cancelamento." });
+      instrucao: res?.motivo === "sem_consulta_marcada" ? "Não encontrei consulta futura marcada para esse número. Pergunte a data da consulta e diga que a equipe vai conferir." : "Não consegui desmarcar agora. Diga que a equipe vai confirmar o cancelamento." });
     return json({ ok: true, desmarcada: res.era, medico: res.medico,
       instrucao: `Consulta de ${res.era} desmarcada no sistema (o cirurgião é avisado automaticamente). `
         + (/remarc|reagend|outro (dia|hor)/i.test(String(p.observacao || p.motivo || ""))
