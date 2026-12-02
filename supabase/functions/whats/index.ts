@@ -1239,7 +1239,7 @@ const SYS_FICHA = "Você lê a conversa de WhatsApp entre um contato e a Bia (as
   + "Use SÓ o que o PACIENTE disse ou o que veio no formulário do quiz (mensagem com campos *Nome:*, *Cidade:* etc.). A Bia cita 'ortognática e ATM' em quase toda conversa: isso não conta como queixa. "
   + "Deixe vazio o que não foi dito. Nunca invente. "
   + "nome: nome que a pessoa informou (não o do contato do WhatsApp), com iniciais maiúsculas. "
-  + "cidade: 'Cidade/UF' quando souber o estado (ex.: 'Campinas/SP'). "
+  + "cidade: SEMPRE no formato 'Cidade/UF' (ex.: 'Campinas/SP', 'Porto Alegre/RS'); se a pessoa disse só a cidade, complete a UF você mesmo quando a cidade for conhecida e não ambígua; se disse só o estado, responda só a UF (ex.: 'RS'). Ficha atual pode trazer a cidade sem UF: devolva com a UF. "
   + "tratamento: 'DTM / ATM' (dor na mandíbula, têmporas, cabeça, estalo, bruxismo, placa, travamento, dificuldade de abrir a boca), 'Ortognática' (mordida errada, perfil do rosto, queixo, mandíbula para frente/trás, ronco/apneia), 'DTM + Ortognática' se os dois, 'A definir' se nada disso (ex.: implantes, dentes, outro assunto). "
   + "convenio: 'Sim' se tem plano de saúde, 'Não' se não tem, vazio se não falou; nomeConvenio: o nome do plano. "
   + "origem: 'Quiz do site' se a primeira mensagem é o formulário do quiz; 'Clique na foto (Instagram)' se começa com 'Olá! Posso ter mais informações sobre isso?'; 'Anúncio (clique no WhatsApp)' se começa com 'Olá, tenho interesse em marcar uma consulta'; senão vazio. "
@@ -1260,7 +1260,8 @@ const vazio = (v: unknown) => !String(v ?? "").trim();
 function fichaPrecisa(d: any) {
   if (!d || String(d.demo || "") === "true" || !ETAPAS_ABERTAS.includes(String(d.etapa || ""))) return false;
   const nomeRuim = vazio(d.nome) || /^sem nome$/i.test(String(d.nome)) || /nome do contato/.test(String(d.observacoes || ""));
-  return nomeRuim || vazio(d.cidade) || vazio(d.tratamento) || d.tratamento === "A definir" || vazio(d.convenio) || d.convenio === "Não sabe" || vazio(d.origem);
+  const cidadeSemUF = !vazio(d.cidade) && !/\/\s*[A-Z]{2}\s*$/.test(String(d.cidade));
+  return nomeRuim || vazio(d.cidade) || cidadeSemUF || vazio(d.tratamento) || d.tratamento === "A definir" || vazio(d.convenio) || d.convenio === "Não sabe" || vazio(d.origem);
 }
 async function conversaDoTelefone(tel: string) {
   const t8 = so8(tel);
@@ -1311,7 +1312,7 @@ async function preencherFichas(p: any) {
         continue;
       }
       const texto = linhasConversa(ms);
-      const x = await claudeJSON(SYS_FICHA, "Nome do contato no WhatsApp: " + (d.nome || "(sem nome)") + "\n\nCONVERSA (P = paciente, B = Bia, E = equipe):\n" + (texto.length > 9000 ? texto.slice(0, 3000) + "\n…\n" + texto.slice(-6000) : texto), SCHEMA_FICHA, 1200);
+      const x = await claudeJSON(SYS_FICHA, "Nome do contato no WhatsApp: " + (d.nome || "(sem nome)") + (d.cidade ? "\nCidade hoje na ficha: " + d.cidade : "") + "\n\nCONVERSA (P = paciente, B = Bia, E = equipe):\n" + (texto.length > 9000 ? texto.slice(0, 3000) + "\n…\n" + texto.slice(-6000) : texto), SCHEMA_FICHA, 1200);
       if (x.erro_json) throw new Error(x.erro_json);
       const novo = { ...d }, mud: string[] = [];
       const nomeRuim = vazio(d.nome) || /^sem nome$/i.test(String(d.nome)) || /nome do contato/.test(String(d.observacoes || ""));
@@ -1320,7 +1321,8 @@ async function preencherFichas(p: any) {
         novo.nome = nomeIA; mud.push("nome");
         novo.observacoes = String(novo.observacoes || "").replace(/;?\s*nome do contato/, "").replace(/^⚠ ficha criada sozinha quando a conversa chegou no WhatsApp\s*$/, "⚠ ficha criada sozinha quando a conversa chegou no WhatsApp").trim();
       }
-      if (x.cidade && vazio(d.cidade)) { novo.cidade = String(x.cidade).trim().slice(0, 60); mud.push("cidade"); }
+      const cidIA = String(x.cidade || "").trim().slice(0, 60);
+      if (cidIA && (vazio(d.cidade) || (!/\/\s*[A-Z]{2}\s*$/.test(String(d.cidade)) && /\/\s*[A-Z]{2}\s*$/.test(cidIA)))) { novo.cidade = cidIA; mud.push("cidade/UF"); }
       if (x.tratamento && x.tratamento !== "A definir" && (vazio(d.tratamento) || d.tratamento === "A definir")) {
         novo.tratamento = x.tratamento; mud.push("tratamento");
         if (!Number(d.opme)) novo.opme = OPME_TRAT[x.tratamento] || 0;
