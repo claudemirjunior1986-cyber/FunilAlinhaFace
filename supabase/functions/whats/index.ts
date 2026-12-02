@@ -180,11 +180,15 @@ async function claudeJSON(system: string, prompt: string, schema: Record<string,
     method: "POST",
     headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({ model: CLAUDE_MODELO, max_tokens: max, system, messages: [{ role: "user", content: prompt }],
-      tools: [{ name: "registrar", description: "Registra o resultado.", input_schema: schema }], tool_choice: { type: "tool", name: "registrar" } }),
+      tools: [{ name: "registrar", description: "Registra o resultado.", input_schema: schema }], tool_choice: { type: "auto" } }),
   });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Claude " + r.status + ": " + String(j?.error?.message || "").slice(0, 200));
-  return (Array.isArray(j?.content) ? j.content : []).find((c: any) => c.type === "tool_use")?.input || {};
+  const cs = Array.isArray(j?.content) ? j.content : [];
+  const tu = cs.find((c: any) => c.type === "tool_use");
+  if (tu) return tu.input || {};
+  const t = cs.filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
+  try { return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1)); } catch { return { erro_json: "sem ferramenta: " + t.slice(0, 150) }; }
 }
 
 // chamadas ao banco com o login de quem pediu (as regras de acesso valem normalmente)
@@ -1076,7 +1080,7 @@ async function auditoriaBia(p: any) {
   const ACH = { type: "object", properties: { conversa: { type: "string" }, categoria: { type: "string" }, o_que_aconteceu: { type: "string" }, trecho: { type: "string" }, como_deveria: { type: "string" } }, required: ["conversa", "categoria", "o_que_aconteceu", "como_deveria"] };
   let j: any = {};
   try {
-    j = await claudeJSON(SYS_AUDITORIA.replace(/Responda SÓ um JSON:[^]*?"boas":\["C5"\]\}\. /, "Registre os achados com a ferramenta. "),
+    j = await claudeJSON(SYS_AUDITORIA.replace(/Responda SÓ um JSON:[^]*?"boas":\["C5"\]\}\. /, "Registre os achados chamando OBRIGATORIAMENTE a ferramenta registrar (uma única chamada com todos os achados). "),
       "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"),
       { type: "object", properties: { achados: { type: "array", items: ACH }, boas: { type: "array", items: { type: "string" } } }, required: ["achados"] }, 12000);
   } catch (e) { j = { erro_json: String((e as Error).message).slice(0, 200) }; }
