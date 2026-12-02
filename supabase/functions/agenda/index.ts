@@ -477,7 +477,9 @@ function faixas(hs: string[]) {
     const u = blocos[blocos.length - 1];
     if (u && m - u[1] <= passo) u[1] = m; else blocos.push([m, m]);
   }
-  return blocos.map(([a, b]) => a === b ? `às ${hm(a)}` : `das ${hm(a)} às ${hm(b + passo)}`).join(" e ");
+  // grade do Dr. Gustavo (só :15/:45, consultas de 15 min): a faixa termina 15 min depois do último horário
+  const fim = hs.length && hs.every((h) => /:(15|45)$/.test(h)) ? 15 : passo;
+  return blocos.map(([a, b]) => a === b ? `às ${hm(a)}` : `das ${hm(a)} às ${hm(b + fim)}`).join(" e ");
 }
 
 // até 6 horários em até 3 dias, espalhados ao longo do dia (manhã, tarde, noite) para a Bia oferecer
