@@ -216,8 +216,21 @@ async function salvarFicha(id: string, dados: any) {
   const r = await dbg(`funil_pacientes?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ dados }) });
   if (!r.ok) throw new Error("salvar ficha " + id + ": " + (await r.text()).slice(0, 200));
 }
+async function gravarOcupadosGustavo(ocupados: any[], de: string) {
+  // só início e fim (sem título); substitui os bloqueios "google" do Gustavo a partir de 'de'
+  const iniDe = quandoSP(de);
+  await dbg(`agenda_bloqueios?medico=eq.gustavo&motivo=eq.google&inicio=gte.${encodeURIComponent(iniDe.data + "T00:00:00")}`, { method: "DELETE" });
+  const linhas = ocupados.filter((o: any) => o && o.inicio && o.fim).slice(0, 2000).map((o: any) => {
+    const a = quandoSP(o.inicio), b = quandoSP(o.fim);
+    return { medico: "gustavo", inicio: `${a.data}T${a.hora}:00`, fim: `${b.data}T${b.hora}:00`, motivo: "google" };
+  }).filter((l: any) => l.fim > l.inicio);
+  if (linhas.length) await dbg("agenda_bloqueios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linhas) });
+  return linhas.length;
+}
 async function googleSync(p: any) {
   const eventos: any[] = Array.isArray(p.eventos) ? p.eventos : [];
+  let ocupadosGravados = 0;
+  if (Array.isArray(p.ocupados) && String(p.simular || "") !== "true") { try { ocupadosGravados = await gravarOcupadosGustavo(p.ocupados, new Date().toISOString()); } catch (e) { console.error("ocupados", e); } }
   const hoje = quandoSP(new Date().toISOString()).data;
   const de = quandoSP(p.de).data, ate = quandoSP(p.ate).data;
   const out = { criar: [] as any[], mover: [] as any[], apagar: [] as string[], fichas_atualizadas: 0, fichas_novas: 0, avisos: [] as string[] };
@@ -357,7 +370,7 @@ async function googleSync(p: any) {
       out.criar.push(eventoDaFicha(f));
     }
   }
-  return { ...out, simulado: SIMULAR };
+  return { ...out, ocupados: ocupadosGravados, simulado: SIMULAR };
 }
 function vistosOuFuturo(f: any) { return !!f.dados.googleQuando; }
 async function googleVincular(p: any) {
@@ -402,9 +415,8 @@ function rota(estado: string, mod: string) {
   }
   // São Paulo: online e presencial com o Dr. Afonso (presencial em Moema é com o Dr. Gustavo, via Ana Clara)
   if (estado === "SP") return { tipo: "funil", medico: "afonso" };
-  if (mod === "Online") {
-    return { tipo: "gustavo", instrucao: "Siga como sempre: ofereça os horários online da agenda do Dr. Gustavo (Google Agenda). Não use esta consulta para esse paciente." };
-  }
+  // on-line dos demais estados (RS etc.): Dr. Gustavo pela agenda do funil (só :15 e :45; ocupados vêm do Google dele)
+  if (mod === "Online") return { tipo: "funil", medico: "gustavo" };
   if (estado === "RS") {
     return { tipo: "ana_clara", instrucao: "Consulta presencial em Porto Alegre: siga como sempre e envie o link do WhatsApp da Ana Clara para ela marcar." };
   }
@@ -585,9 +597,7 @@ Deno.serve(async (req) => {
   if (est === "SP" && mod === "Online" && r.tipo === "funil" && !["google", "google_vincular"].includes(acao)) {
     // no "agendar" a Bia já recebeu horários do funil (Victor ou Afonso): escolhe só entre os dois
     const esc = await medicoSPOnline(acao === "agendar");
-    r = esc.chave === "gustavo"
-      ? { tipo: "gustavo", instrucao: "Esta consulta on-line é com o Dr. Gustavo: ofereça os horários on-line da agenda do Dr. Gustavo (Google Agenda, só :15 e :45) e agende lá, como faz com o RS. Não use \"Consultar horários\" nem \"Agendar consulta\" para esse paciente." }
-      : { tipo: "funil", medico: esc.chave };
+    r = { tipo: "funil", medico: esc.chave };
   }
 
   try {
@@ -682,7 +692,7 @@ Deno.serve(async (req) => {
         }
       }
       return json({
-        ok: true, medico: r.medico === "afonso" ? "Dr. Afonso" : "Dr. Victor", modalidade: mod, estado: est,
+        ok: true, medico: r.medico === "afonso" ? "Dr. Afonso" : r.medico === "gustavo" ? "Dr. Gustavo" : "Dr. Victor", modalidade: mod, estado: est,
         horarios: opcoes, livres, endereco: local,
         horario_pedido: pedidoLivre === null ? undefined : { data: diaPedido, hora: hp, livre: pedidoLivre },
         tambem,
@@ -693,7 +703,9 @@ Deno.serve(async (req) => {
             + "Nunca diga que um horário não existe se ele aparece em 'livres'. Se a pessoa pedir OUTRO horário, nunca repita os que já ofereceu: diga a faixa inteira do dia ou outros horários de 'horas'. "
             + "Os exemplos em 'horarios' são só sugestões. "
             + (tambem ? `O dia pedido tem poucos horários: ofereça também ${tambem.dia}, ${tambem.faixa} (campo 'tambem'). Ex.: 'Na quarta, 11/11, tenho das 18h às 20h. Se preferir mais cedo, na quarta, 18/11, tenho das 13h às 18h.' ` : "")
-            + "Este médico atende em qualquer horário livre da faixa: hora cheia, meia ou quebrada (10:00, 10:15, 10:25, 10:30, 10:50...). A regra de só :15/:45 é EXCLUSIVA do Dr. Gustavo e não vale aqui. Se a pessoa pedir um horário dentro da faixa livre, aceite e marque esse horário exato. "
+            + (r.medico === "gustavo"
+              ? "Este médico (Dr. Gustavo) só atende em :15 e :45 (ex.: 14:15, 14:45). Se a pessoa pedir um horário cheio ou meia hora (14h, 14h30), marque o :15 ou :45 livre mais próximo, sem explicar a regra. Use só os horários de 'horas'. "
+              : "Este médico atende em qualquer horário livre da faixa: hora cheia, meia ou quebrada (10:00, 10:15, 10:25, 10:30, 10:50...). A regra de só :15/:45 é EXCLUSIVA do Dr. Gustavo e não vale aqui. Se a pessoa pedir um horário dentro da faixa livre, aceite e marque esse horário exato. ")
             + "Confirme com a pessoa antes de marcar. "
             + (mod === "Online" ? "Consulta online por vídeo, 15 minutos." : "Consulta presencial no endereço informado.")
             + (r.aviso ? " " + r.aviso : ""),

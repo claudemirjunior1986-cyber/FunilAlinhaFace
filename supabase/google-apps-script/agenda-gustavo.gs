@@ -10,7 +10,8 @@
  *  4. Rode "instalar" para ligar a sincronização a cada 5 minutos.
  *
  * Eventos da Alinha Face = título com o id da conversa da Bia (3F6791F1...-55...) ou com "Alinha Face".
- * Os demais compromissos da agenda nunca são lidos nem alterados.
+ * Os demais compromissos da agenda nunca são alterados; deles o funil recebe SÓ início e fim (sem título,
+ * descrição ou local), para a Bia saber os horários livres do on-line (desde 02/12/2026).
  */
 const URL_AGENDA = 'https://odamgyzklsndepklmicl.supabase.co/functions/v1/agenda';
 const AGENDA_ID = 'gu.martins00@gmail.com';
@@ -42,6 +43,18 @@ function eventosAlinhaFace_(cal, de, ate) {
     });
 }
 
+// horários ocupados (todos os compromissos), só início e fim, para as faixas livres do on-line
+function ocupados_(cal, de, ate) {
+  return cal.getEvents(de, ate)
+    .filter(function (ev) { try { return ev.getMyStatus() !== CalendarApp.GuestStatus.NO; } catch (e) { return true; } })
+    .map(function (ev) {
+      if (ev.isAllDayEvent()) {
+        return { inicio: ev.getAllDayStartDate().toISOString(), fim: ev.getAllDayEndDate().toISOString() };
+      }
+      return { inicio: ev.getStartTime().toISOString(), fim: ev.getEndTime().toISOString() };
+    });
+}
+
 function normaliza_(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
 
 function rodar_(simular) {
@@ -53,7 +66,8 @@ function rodar_(simular) {
     const agora = new Date();
     const de = new Date(agora.getTime() - DIAS_ANTES * 864e5), ate = new Date(agora.getTime() + DIAS_DEPOIS * 864e5);
     const eventos = eventosAlinhaFace_(cal, de, ate);
-    const res = chamar_({ acao: 'google', eventos: eventos, de: de.toISOString(), ate: ate.toISOString(), simular: simular ? 'true' : '' });
+    const ateOcup = new Date(agora.getTime() + 21 * 864e5);
+    const res = chamar_({ acao: 'google', eventos: eventos, ocupados: ocupados_(cal, agora, ateOcup), de: de.toISOString(), ate: ate.toISOString(), simular: simular ? 'true' : '' });
     if (simular) { Logger.log(JSON.stringify(res, null, 2)); return res; }
 
     const vinculos = [];
