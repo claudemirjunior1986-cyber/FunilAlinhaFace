@@ -67,11 +67,15 @@ function chatGM(c: any) {
     createdAt: msDe(c.created_at), channelId: "ia365", agentId: AGENTE_BIA, isGroup: false, status: c.status,
   };
 }
+// Mensagem que a equipe digitou direto no WhatsApp (celular/computador): o IA365 grava como "ai", mas o id é do
+// WhatsApp (ex.: 3EB0…). As respostas da Bia têm id do próprio IA365 (UUID). (03/12/2026, caso Cibele)
+const ehIdIA = (id: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ""));
+const digitadaNoCelular = (m: any) => m && m.from === "ai" && m.id && !ehIdIA(m.id);
 function msgGM(m: any) {
   const tipo = String(m.type || "text").toUpperCase();
   return {
     id: m.id, role: m.from === "customer" ? "user" : m.from === "system" ? "system" : "assistant",
-    userName: m.from === "human" ? (m.author_name || "Equipe") : m.from === "api" ? (m.author_name || "Funil") : null,
+    userName: m.from === "human" ? (m.author_name || "Equipe") : m.from === "api" ? (m.author_name || "Funil") : digitadaNoCelular(m) ? "Equipe (celular)" : null,
     type: tipo, text: m.text || "", time: msDe(m.at),
     imageUrl: tipo === "IMAGE" ? m.media_url : null, audioUrl: tipo === "AUDIO" ? m.media_url : null,
     documentUrl: tipo === "DOCUMENT" || tipo === "VIDEO" ? m.media_url : null, fileName: m.file_name || null,
@@ -1191,6 +1195,10 @@ async function webhookIA365(p: any) {
   const linha: any = { chat_id: c.id, tel8: t8 || null, telefone: tel, humano: c.status === "human" || c.status === "waiting", atualizado_em: new Date().toISOString() };
   if (c.name) linha.nome = c.name;
   const m = p.message;
+  // a equipe escreveu pelo WhatsApp do celular/computador: a Bia sai da conversa na hora
+  if (p.event === "message.created" && digitadaNoCelular(m) && c.status !== "human") {
+    try { await ia("/conversations/" + encodeURIComponent(c.id) + "/human", { method: "POST", body: "{}" }); linha.humano = true; } catch { /* a sincronização tenta de novo */ }
+  }
   if (p.event === "message.created" && m) {
     linha.ultima = String(m.text || (m.type && m.type !== "text" ? "[" + m.type + "]" : "")).replace(/\s+/g, " ").slice(0, 160);
     linha.ultima_de = m.from === "customer" ? "user" : "assistant";
