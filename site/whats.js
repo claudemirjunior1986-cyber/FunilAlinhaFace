@@ -58,8 +58,11 @@ function waChatDoPaciente(p){
   return melhor;
 }
 // paciente falou por último, nos últimos 30 dias, e ninguém abriu a conversa no site depois disso
+// "👍", "obrigado", "ok", figurinha: não pede resposta, não entra em Aguardando
+const WA_FECHO = /^[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*(?:(?:ok+|okay|obrigad[oa]s?|muito obrigad[oa]|obg|grat[ao]|valeu|vlw|certo|combinado|beleza|blz|t[aá] (?:bom|bem|certo|[oó]timo)|perfeito|show|top|joia|j[oó]ia|[oó]timo|entendi|de nada|am[eé]m|kk+|rs+|boa noite|bom dia|boa tarde|at[eé] (?:mais|logo|amanh[aã])|tchau)[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*)*$/iu;
+const waEhFecho = t => { const x = String(t||"").trim(); return /^\[(figurinha|sticker|rea[cç][aã]o|reaction)\]/i.test(x) || (!!x && x.length <= 40 && WA_FECHO.test(x)); };
 const waAguardando = c => !c.ignorado && c.ultima_de === "user" && (c.ultima_em||"") > new Date(Date.now()-30*864e5).toISOString()
-  && (!c.visto_em || (c.ultima_em||"") > c.visto_em);
+  && (!c.visto_em || (c.ultima_em||"") > c.visto_em) && !waEhFecho(c.ultima);
 function waNome(c){ const p = waPacienteDoChat(c); return (p && p.nome) || c.nome || telBR(c.telefone) || "Sem nome"; }
 function waQuando(isoStr){
   if(!isoStr) return "";

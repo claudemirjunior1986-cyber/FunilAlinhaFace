@@ -2907,9 +2907,25 @@ function abrirDrawer(id, pre){
   const campoTel = campo("WhatsApp", inp("f_tel","tel",p.telefone||"","(11) 90000-0000"));
   {
     // botão que abre a conversa com o paciente no WhatsApp (usa o número digitado no campo)
-    const ab = document.createElement("a"); ab.textContent = "💬 Abrir no WhatsApp"; ab.target = "_blank"; ab.rel = "noopener";
-    ab.style.cssText = "display:inline-block;margin-top:6px;background:#1f9d55;color:#fff;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600;text-decoration:none";
-    const atual = () => { const d = String(campoTel.querySelector("input").value||"").replace(/\D/g,""); const n = d.length===10||d.length===11 ? "55"+d : d; ab.href = "https://wa.me/"+n; ab.style.display = n.length>=12 ? "inline-block" : "none"; };
+    // abre a conversa AQUI no funil (aba WhatsApp), como quando a Ana busca o número; sem conversa ainda, já deixa o número na busca
+    const ab = document.createElement("a"); ab.textContent = "💬 Abrir conversa"; ab.href = "#";
+    ab.style.cssText = "display:inline-block;margin-top:6px;background:#1f9d55;color:#fff;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:600;text-decoration:none;cursor:pointer";
+    ab.addEventListener("click", e => {
+      e.preventDefault();
+      const d = String(campoTel.querySelector("input").value||"").replace(/\D/g,"");
+      fecharOverlays(); trocarModo("whats");
+      let tent = 0;
+      const tentar = () => {
+        if(typeof WA === "undefined" || (!WA.chats.size && tent++ < 20)){ setTimeout(tentar, 300); return; }
+        const c = waChatDoPaciente({ telefone: d });
+        if(c){ WA.busca = ""; const b0 = document.getElementById("waBusca"); if(b0) b0.value = ""; WA.filtro = "todas"; waAbrir(c.chat_id); return; }
+        const bx = document.getElementById("waBusca");
+        if(bx){ bx.value = d.slice(-8); WA.busca = d.slice(-8); WA.filtro = "todas"; if(typeof waRenderLista === "function") waRenderLista(); }
+        toast("Esse paciente ainda não tem conversa no funil. Busquei pelo número.");
+      };
+      setTimeout(tentar, 300);
+    });
+    const atual = () => { const d = String(campoTel.querySelector("input").value||"").replace(/\D/g,""); ab.style.display = d.length>=10 ? "inline-block" : "none"; };
     campoTel.querySelector("input").addEventListener("input", atual); atual();
     campoTel.appendChild(ab);
   }

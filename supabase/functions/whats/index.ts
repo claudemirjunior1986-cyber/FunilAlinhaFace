@@ -464,6 +464,9 @@ async function marcarUrgentes(arr: any[], fora: Set<string>) {
   return n;
 }
 
+// mensagem de encerramento que não pede resposta: só emoji/figurinha/reação, "ok", "obrigado", "👍", "combinado"…
+const FECHO_RE = /^[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*(?:(?:ok+|okay|obrigad[oa]s?|muito obrigad[oa]|obg|grat[ao]|valeu|vlw|certo|combinado|beleza|blz|t[aá] (?:bom|bem|certo|[oó]timo)|perfeito|show|top|joia|j[oó]ia|[oó]timo|entendi|de nada|am[eé]m|kk+|rs+|boa noite|bom dia|boa tarde|at[eé] (?:mais|logo|amanh[aã])|tchau)[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*)*$/iu;
+const ehFecho = (t: unknown) => { const x = String(t ?? "").trim(); return !x || /^\[(figurinha|sticker|rea[cç][aã]o|reaction)\]/i.test(x) || (x.length <= 40 && FECHO_RE.test(x)); };
 async function vigiar(arr: any[], fora: Set<string>) {
   const res: Record<string, unknown> = {};
   const agora = Date.now();
@@ -506,13 +509,14 @@ async function vigiar(arr: any[], fora: Set<string>) {
   //    o GPT Maker às vezes não responde uma mensagem (sem erro nenhum): depois de 3 min a própria função faz a Bia responder
   const abertos: any[] = await dbs("funil_alertas?select=id,chave,chat_id&tipo=eq.bia_sem_resposta&resolvido_em=is.null").then((r) => r.ok ? r.json() : []);
   const porChat = new Map(arr.map((c: any) => [c.chat_id, c]));
-  for (const a of abertos) {   // já respondeu ou a equipe assumiu: fecha
+  for (const a of abertos) {   // já respondeu, a equipe assumiu ou foi só um "👍/obrigado": fecha
     const c: any = porChat.get(a.chat_id);
-    if (!c || c.humano || c.ultima_de !== "user") await rpc("fechar_alerta", { p_chave: a.chave });
+    if (!c || c.humano || c.ultima_de !== "user" || ehFecho(c.ultima)) await rpc("fechar_alerta", { p_chave: a.chave, p_por: "sistema (sem pergunta)" });
   }
   let semResposta = 0, retomadas = 0;
   for (const c of arr) {
     if (c.humano || c.ultima_de !== "user" || !c.ultima_em || !c.tel8 || fora.has(c.tel8)) continue;
+    if (ehFecho(c.ultima)) continue;   // "👍", "obrigado", "ok": não precisa de resposta
     const idade = agora - Date.parse(c.ultima_em);
     if (idade < 3 * 60000 || idade > 6 * 3600000) continue;
     semResposta++;
@@ -1502,6 +1506,55 @@ async function resumoDiario(teste = false) {
   await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ email: "diretor", telefone: tel, tipo: "alerta", texto }) });
   return { ok: true, texto };
 }
+// ---------- terças e quintas: pendências por cirurgião, para a Ana cobrar (uma mensagem por cirurgião, pronta para encaminhar) ----------
+async function relatorioCobranca(teste = false) {
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const dias = (iso: string) => Math.max(0, Math.floor((Date.parse(hoje) - Date.parse(String(iso).slice(0, 10))) / 86400000));
+  const dBR = (iso: string) => String(iso).slice(0, 10).split("-").reverse().slice(0, 2).join("/");
+  const sa = (t: unknown) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const cirs: any[] = await dbs("perfis?select=email,nome&papel=eq.cirurgiao").then((r) => r.ok ? r.json() : []);
+  const fs: any[] = [];
+  for (let de = 0; ; de += 1000) { const r = await dbs(`funil_pacientes?select=id,dados,cirurgiao_email&offset=${de}&limit=1000`); const a = r.ok ? await r.json() : []; fs.push(...a); if (a.length < 1000) break; }
+  const msgs: { cir: string; texto: string; n: number }[] = [];
+  for (const c of cirs) {
+    if (/teste/i.test(c.nome || "")) continue;
+    const email = String(c.email).toLowerCase();
+    const chave = sa(String(c.nome || "").replace(/^dr[a]?\.?\s*/i, "").split(/\s+/)[0]);
+    const meus = fs.filter((f) => String(f.dados?.demo || "") !== "true" && !["perdido", "noshow"].includes(f.dados?.etapa)
+      && (String(f.cirurgiao_email || f.dados?.cirurgiao || "").toLowerCase() === email));
+    const nome = (f: any) => String(f.dados?.nome || "Paciente").split(/\s+/).slice(0, 3).join(" ");
+    const pres = meus.filter((f) => f.dados?.presencialEncaminhado && !f.dados?.dataConsulta)
+      .map((f) => "• " + nome(f) + (f.dados?.local ? " (" + f.dados.local + ")" : "") + " — encaminhado em " + dBR(f.dados.presencialEncaminhado) + ", há " + dias(f.dados.presencialEncaminhado) + " dia(s)");
+    const semReg = meus.filter((f) => f.dados?.etapa === "agendou" && f.dados?.dataConsulta && f.dados.dataConsulta < hoje && dias(f.dados.dataConsulta) <= 30 && !f.dados?.consultaRegistradaEm)
+      .map((f) => "• " + nome(f) + " — consulta em " + dBR(f.dados.dataConsulta) + (f.dados?.horaConsulta ? " às " + f.dados.horaConsulta : "") + ": compareceu? pediu exames?");
+    const retorno = fs.filter((f) => !["perdido", "noshow"].includes(f.dados?.etapa) && String(f.dados?.demo || "") !== "true"
+      && f.dados?.dataProximaAcao && f.dados.dataProximaAcao <= hoje
+      && (() => { const a = sa(f.dados?.proximaAcao); return a.startsWith("cobrar") && (a.includes(chave) || (a.includes("retorno do dr") && String(f.cirurgiao_email || f.dados?.cirurgiao || "").toLowerCase() === email)); })())
+      .map((f) => "• " + nome(f) + " — " + String(f.dados.proximaAcao).replace(/^cobrar\s*(o|a)?\s*(dr\.?\s*\S+|retorno d[oa] [^:]+)?:?\s*/i, "").slice(0, 120));
+    const n = pres.length + semReg.length + retorno.length;
+    if (!n) continue;
+    const partes = [c.nome + ", tudo bem? Pendências da Alinha Face (" + dBR(hoje) + "):"];
+    if (pres.length) partes.push("", "*Presencial — a secretária já marcou?*", ...pres);
+    if (semReg.length) partes.push("", "*Consultas sem registro*", ...semReg);
+    if (retorno.length) partes.push("", "*Aguardando seu retorno*", ...retorno);
+    partes.push("", "Pode responder por aqui ou pela sua área no site. Obrigada! 😊");
+    msgs.push({ cir: c.nome, texto: partes.join("\n"), n });
+  }
+  if (teste) return { ok: true, teste: true, mensagens: msgs };
+  // vai só para a Ana: uma mensagem de abertura + uma por cirurgião (para ela encaminhar)
+  const pf = await dbs("perfis?select=email,whatsapp&nome=ilike.ana%20clara*&whatsapp=not.is.null&limit=1").then((r) => r.ok ? r.json() : []);
+  const cf = await dbs("funil_config?select=v&k=eq.ana_whatsapp").then((r) => r.ok ? r.json() : []);
+  const tel = cf[0]?.v || pf[0]?.whatsapp;
+  if (!tel) return { ok: false, motivo: "sem WhatsApp da Ana" };
+  const lote = [{ email: "ana-cobranca", telefone: tel, tipo: "alerta",
+    texto: msgs.length ? "📋 *Cobrança dos cirurgiões — " + dBR(hoje) + "*\nAs próximas mensagens são uma por cirurgião, prontas para você encaminhar a cada um." : "📋 *Cobrança dos cirurgiões — " + dBR(hoje) + "*\nNenhuma pendência com os cirurgiões hoje. ✅" },
+    ...msgs.map((m) => ({ email: "ana-cobranca", telefone: tel, tipo: "alerta", texto: m.texto.slice(0, 3500) }))];
+  for (const a of lote) {   // um por vez, para manter a ordem
+    await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(a) });
+    await new Promise((r) => setTimeout(r, 1100));
+  }
+  return { ok: true, cirurgioes: msgs.map((m) => m.cir + ": " + m.n) };
+}
 // ---------- auditoria semanal automática (segunda de manhã): conversas dos últimos 7 dias ----------
 async function auditoriaSemanalPasso() {
   const sem = (() => { const d = new Date(); const j = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return d.getUTCFullYear() + "-" + Math.ceil(((d.getTime() - j.getTime()) / 86400e3 + j.getUTCDay() + 1) / 7); })();
@@ -1578,6 +1631,9 @@ Deno.serve(async (req) => {
   if (p.acao === "preencher_fichas") {
     try { return json(await preencherFichas({ limite: 8 })); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
+  if (p.acao === "relatorio_cobranca") {
+    try { return json(await relatorioCobranca(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "resumo_diario") {
     try { return json(await resumoDiario(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
@@ -1632,6 +1688,7 @@ Deno.serve(async (req) => {
         for (const c of arr) {
           if (!c.humano || !c.tel8 || foraS.has(c.tel8)) continue;               // cirurgiões e contatos ignorados ficam com a equipe
           if (c.ultima_de !== "user" || !c.ultima_em) continue;                   // só paciente esperando
+          if (ehFecho(c.ultima)) continue;                                        // "👍/obrigado" não pede resposta
           const espera = Date.now() - Date.parse(c.ultima_em);
           // regra do Junior (02/12): paciente esperando 7 min sem resposta da equipe -> a Bia assume com base na conversa
           if (espera < 7 * 60000 || espera > 6 * 3600000) continue;
@@ -1987,6 +2044,7 @@ Deno.serve(async (req) => {
       }
       case "faltosos_teste": return json(await recuperarFaltosos({ simular: p.simular !== false, limite: Number(p.limite) || 5 }));
       case "resumo_diario_teste": return json(await resumoDiario(true));
+      case "relatorio_cobranca_teste": return json(await relatorioCobranca(true));
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
