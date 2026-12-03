@@ -53,3 +53,10 @@ em `perfis` com o papel certo.
 Cloudflare Pages, enviando a pasta `site/` (sem etapa de build).
 
 Endereço publicado: https://funil-alinhaface.pages.dev (projeto `funil-alinhaface` no Cloudflare Pages, envio direto).
+
+## Aprendizado contínuo da Bia
+
+Todo dia, das 6h às 8h (SP), o agendador `bia-aprendizado-diario` (066) chama `whats` com `aprendizado_diario_passo`:
+lê as conversas da Bia das últimas 24 h no IA365, grava cada erro em `funil_bia_aprendizados`, junta os erros novos por tipo e
+prepara as correções prontas (regra + exemplos) em `funil_config.bia_pacote_melhoria`. Na segunda, manda ao diretor o resumo da semana.
+No painel: botão **🧠 Aprendizados da Bia** (só admin), onde se copia a correção e se marca como aplicada ou descartada.

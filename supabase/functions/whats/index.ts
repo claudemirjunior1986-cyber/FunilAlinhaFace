@@ -1063,12 +1063,16 @@ async function perguntarIA(_ctx: string, prompt: string): Promise<string> {
 }
 
 // ---------- auditoria da Bia (02/12/2026): lê conversas reais e aponta os erros dela (Claude) ----------
+const CATEGORIAS_BIA = ["Repetiu pergunta ou ignorou o paciente", "Horários soltos ou pediu e-mail", "Informação errada",
+  "Apresentação ou quiz na hora errada", "Transferiu sem necessidade", "Não transferiu quando devia", "Falou de sistema ou instrução interna",
+  "Prometeu o que não pode", "Perdeu o agendamento", "Mensagem longa ou robótica", "Não soube responder (falta conhecimento)", "Outro"];
 const SYS_AUDITORIA = "Você audita o atendimento da Bia, assistente de WhatsApp da Alinha Face (cirurgia bucomaxilofacial). "
   + "Recebe o COMPORTAMENTO (regras) da Bia e várias conversas reais (P = paciente, B = Bia, E = equipe humana/avisos). "
   + "Aponte só erros reais da Bia, com impacto no paciente ou no agendamento: repetir pergunta já respondida, ignorar o que o paciente disse, "
   + "apresentação ou quiz para quem já é paciente, informação errada (endereço, médico, horário, preço, convênio), não agendar quando podia, "
   + "transferir sem necessidade, não transferir quando devia, falar de sistema/erro/instrução, mensagem longa ou robótica, prometer o que não pode, "
-  + "responder o cirurgião ou a equipe, perguntar cidade no lead de implante, oferecer lista de horários em vez de faixa. "
+  + "responder o cirurgião ou a equipe, perguntar cidade no lead de implante, oferecer lista de horários em vez de faixa, "
+  + "não saber responder uma pergunta do paciente (anote a pergunta e qual resposta a Bia deveria ter dado). "
   + "Responda SÓ um JSON: {\"achados\":[{\"conversa\":\"C3\",\"categoria\":\"...\",\"o_que_aconteceu\":\"1 frase\",\"trecho\":\"citação curta, sem nomes nem telefones\",\"como_deveria\":\"resposta ideal da Bia, pronta\"}],\"boas\":[\"C5\"]}. "
   + "Sem nomes de pacientes nem telefones. No máximo 3 achados por conversa.";
 async function comportamentoBia() {
@@ -1081,9 +1085,10 @@ async function gmVelho(path: string) {
   if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (await r.text()).slice(0, 150));
   return await r.json();
 }
-function linhasConversa(ms: any[]) {
+function linhasConversa(ms: any[], corte = 0) {
+  // corte: mensagens antes dele entram como contexto (marcadas com "· ") e não são julgadas
   return ms.filter((m: any) => m.texto || m.transcricao).sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)))
-    .map((m: any) => (m.de === "paciente" ? "P: " : m.de === "equipe" ? "E: " : m.de === "sistema" ? "S: " : "B: ")
+    .map((m: any) => (corte && Date.parse(String(m.em)) < corte ? "· " : "") + (m.de === "paciente" ? "P: " : m.de === "equipe" ? "E: " : m.de === "sistema" ? "S: " : "B: ")
       + String(m.texto || m.transcricao || "").replace(/\d{8,}/g, "#").replace(/\s+/g, " ").slice(0, 500)).join("\n");
 }
 async function auditoriaBia(p: any) {
@@ -1094,7 +1099,7 @@ async function auditoriaBia(p: any) {
     ? await gm(`/workspace/x/chats?page=${pagina}&pageSize=${tam}`)
     : await gmVelho(`/workspace/${WORKSPACE}/chats?page=${pagina}&pageSize=${tam}`);
   const lista = (Array.isArray(chats) ? chats : []).filter((c: any) => !c.isGroup && c.agentId !== AGENTE_RESUMO);
-  const textos: string[] = [];
+  const textos: string[] = [], ids: string[] = [];
   let antigos = 0;
   for (const c of lista) {
     if ((Number(c.time) || 0) < desde) { antigos++; continue; }
@@ -1103,20 +1108,23 @@ async function auditoriaBia(p: any) {
         : await gmVelho(`/chat/${encodeURIComponent(c.id)}/messages?page=1&pageSize=60`);
       const ms = (Array.isArray(brutas) ? brutas : []).map(mensagem).filter(Boolean);
       if (ms.filter((m: any) => m.de === "paciente").length < 2) continue;      // só conversas de verdade
-      textos.push("### C" + (textos.length + 1) + "\n" + linhasConversa(ms).slice(-5000));
+      if (p.soNovas && !ms.some((m: any) => m.de === "bia" && Date.parse(String(m.em)) >= desde)) continue;   // a Bia não falou nada no período
+      textos.push("### C" + (textos.length + 1) + "\n" + linhasConversa(ms, p.soNovas ? desde : 0).slice(-5000));
+      ids.push(String(c.id));
     } catch { /* pula */ }
   }
   const fim = lista.length < tam || antigos === lista.length;
   if (!textos.length) return { ok: true, fonte, pagina, lidas: lista.length, analisadas: 0, achados: [], fim };
   const regras = await comportamentoBia();
-  const ACH = { type: "object", properties: { conversa: { type: "string" }, categoria: { type: "string" }, o_que_aconteceu: { type: "string" }, trecho: { type: "string" }, como_deveria: { type: "string" } }, required: ["conversa", "categoria", "o_que_aconteceu", "como_deveria"] };
+  const ACH = { type: "object", properties: { conversa: { type: "string" }, categoria: { type: "string", enum: CATEGORIAS_BIA }, o_que_aconteceu: { type: "string" }, trecho: { type: "string" }, como_deveria: { type: "string" } }, required: ["conversa", "categoria", "o_que_aconteceu", "como_deveria"] };
   let j: any = {};
   try {
     j = await claudeJSON(SYS_AUDITORIA.replace(/Responda SÓ um JSON:[^]*?"boas":\["C5"\]\}\. /, "Registre os achados chamando OBRIGATORIAMENTE a ferramenta registrar (uma única chamada com todos os achados). "),
-      "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n" + textos.join("\n\n"),
+      "COMPORTAMENTO DA BIA:\n" + regras.slice(0, 20000) + "\n\nCONVERSAS:\n"
+        + (p.soNovas ? "(Linhas que começam com \"· \" são de dias anteriores: servem só de contexto, não aponte erros nelas.)\n" : "") + textos.join("\n\n"),
       { type: "object", properties: { achados: { type: "array", items: ACH }, boas: { type: "array", items: { type: "string" } } }, required: ["achados"] }, 12000);
   } catch (e) { j = { erro_json: String((e as Error).message).slice(0, 200) }; }
-  return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, achados: j.achados || [], boas: (j.boas || []).length, erro_json: j.erro_json || null, fim };
+  return { ok: true, fonte, pagina, lidas: lista.length, analisadas: textos.length, conversas: ids, achados: j.achados || [], boas: (j.boas || []).length, erro_json: j.erro_json || null, fim };
 }
 async function auditoriaGrupo(grupo: string, achados: any[]) {
   const regras = await comportamentoBia();
@@ -1596,6 +1604,69 @@ async function auditoriaSemanalPasso() {
   return { ok: true, pagina: st.pagina, achados: st.achados.length, fim: st.fim, enviado: st.enviado };
 }
 
+// ---------- aprendizado contínuo da Bia (03/12/2026) ----------
+// Todo dia de manhã: lê as conversas das últimas 24 h, grava cada erro em funil_bia_aprendizados,
+// junta os erros novos por tipo e prepara as correções prontas (regra + exemplos) em funil_config bia_pacote_melhoria.
+// Na segunda, manda ao diretor o resumo da semana. Um passo por chamada (o agendador chama a cada 5 min).
+async function aprendizadoDiarioPasso() {
+  const dia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const cr = await dbs("funil_config?select=v&k=eq.aprendizado_diario");
+  let st: any = {};
+  try { st = JSON.parse((cr.ok ? (await cr.json())[0]?.v : "") || "{}"); } catch { st = {}; }
+  if (st.dia !== dia) st = { dia, pagina: 1, fim: false, analisadas: 0, achados: 0, grupos: null, gi: 0, pacote: [], pronto: false };
+  if (st.pronto) return { ok: true, ja_feito: true, dia };
+  const salvaSt = () => dbs("funil_config?on_conflict=k", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ k: "aprendizado_diario", v: JSON.stringify(st) }) });
+  if (!st.fim) {
+    const desde = new Date(Date.now() - 24 * 3600e3).toISOString();
+    const r: any = await auditoriaBia({ fonte: "ia365", pagina: st.pagina, tamanho: 10, desde, soNovas: true });
+    const linhas = (r.achados || []).map((a: any) => {
+      const n = Number(String(a.conversa || "").replace(/\D/g, "")) || 0;
+      return { dia, chat_id: (r.conversas || [])[n - 1] || null, categoria: CATEGORIAS_BIA.includes(a.categoria) ? a.categoria : "Outro",
+        o_que_aconteceu: String(a.o_que_aconteceu || "").slice(0, 400), trecho: String(a.trecho || "").slice(0, 300), como_deveria: String(a.como_deveria || "").slice(0, 600) };
+    });
+    if (linhas.length) await dbs("funil_bia_aprendizados", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linhas) });
+    st.analisadas += r.analisadas || 0; st.achados += linhas.length; st.pagina++;
+    if (r.fim || st.pagina > 15) st.fim = true;
+  } else if (!st.grupos) {
+    const desde30 = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+    const rr = await dbs("funil_bia_aprendizados?select=categoria&status=eq.novo&dia=gte." + desde30 + "&limit=2000");
+    const cont = new Map<string, number>();
+    for (const x of (rr.ok ? await rr.json() : []) as any[]) cont.set(x.categoria, (cont.get(x.categoria) || 0) + 1);
+    st.grupos = [...cont.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c]) => c);
+    st.gi = 0; st.pacote = [];
+  } else if (st.gi < st.grupos.length) {
+    const g = st.grupos[st.gi];
+    const desde30 = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+    const rr = await dbs("funil_bia_aprendizados?select=id,o_que_aconteceu,como_deveria&status=eq.novo&dia=gte." + desde30 + "&categoria=eq." + encodeURIComponent(g) + "&order=id.desc&limit=160");
+    const ach = rr.ok ? await rr.json() : [];
+    try {
+      const res = await auditoriaGrupo(g, ach);
+      st.pacote.push({ grupo: g, qtd: ach.length, ids: ach.map((a: any) => a.id), padrao: res.padrao || "", cobertura: res.cobertura || "", regra: res.regra || "", exemplos: (res.exemplos || []).slice(0, 4) });
+    } catch (e) { st.pacote.push({ grupo: g, qtd: ach.length, ids: ach.map((a: any) => a.id), erro: String((e as Error).message).slice(0, 150) }); }
+    st.gi++;
+  } else {
+    await dbs("funil_config?on_conflict=k", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ k: "bia_pacote_melhoria", v: JSON.stringify({ em: new Date().toISOString(), dia, analisadas: st.analisadas, achados_hoje: st.achados, grupos: st.pacote }) }) });
+    const semana = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" })).getDay() === 1;
+    if (semana) {
+      const d7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);
+      const rr = await dbs("funil_bia_aprendizados?select=categoria&dia=gte." + d7 + "&limit=3000");
+      const cont = new Map<string, number>();
+      for (const x of (rr.ok ? await rr.json() : []) as any[]) cont.set(x.categoria, (cont.get(x.categoria) || 0) + 1);
+      const tot = [...cont.values()].reduce((a, b) => a + b, 0);
+      const top = [...cont.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => "• " + c + ": " + n).join("\n");
+      const texto = "*Bia — aprendizados da semana*\nErros encontrados nas conversas dos últimos 7 dias: " + tot + (top ? "\n" + top : "")
+        + "\n\nAs correções prontas estão no funil, em *🧠 Aprendizados da Bia*. Peça ao Claude para aplicar as correções da Bia.";
+      const cf = await dbs("funil_config?select=v&k=eq.diretor_whatsapp");
+      const tel = cf.ok ? String((await cf.json())[0]?.v || "") : "";
+      if (tel && tot) await dbs("funil_avisos_medico", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ email: "diretor", telefone: tel, tipo: "alerta", texto: texto.slice(0, 1500) }) });
+    }
+    st.pronto = true;
+  }
+  await salvaSt();
+  return { ok: true, dia, pagina: st.pagina, analisadas: st.analisadas, achados: st.achados, grupos: st.grupos, gi: st.gi, pronto: st.pronto };
+}
+
 // ---------- comercial: confere se a conversa/telefone é de um paciente dele ----------
 const ACOES_COMERCIAL = ["mensagens", "enviar", "assumir", "devolver", "iniciar"];
 async function podeComercial(auth: string, p: any): Promise<boolean> {
@@ -1647,6 +1718,9 @@ Deno.serve(async (req) => {
   }
   if (p.acao === "reengajar") {
     try { const a = await reengajar({}); let b: any = null; if (!a.fora_do_horario) { try { b = await recuperarFaltosos({}); } catch (e) { b = { erro: String((e as Error).message) }; } } return json({ ...a, faltosos: b }); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  if (p.acao === "aprendizado_diario_passo") {
+    try { return json(await aprendizadoDiarioPasso()); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "auditoria_semanal_passo") {
     try { return json(await auditoriaSemanalPasso()); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
