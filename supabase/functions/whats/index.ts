@@ -1760,10 +1760,16 @@ Deno.serve(async (req) => {
         } catch { return -1; }
       };
       let assumidas = 0;
+      // quem clicou "Devolver para a Bia" manda: mensagens da equipe ANTES da devolução não tiram a Bia de novo
+      const devolvidoEm = new Map<string, number>();
+      try {
+        const dv = await fetch(SB_URL + `/rest/v1/funil_whats?select=chat_id,devolvido_em&devolvido_em=gte.${new Date(Date.now() - 60 * 60000).toISOString()}`, { headers: hdrS }).then((r) => r.ok ? r.json() : []);
+        for (const x of dv as any[]) devolvidoEm.set(x.chat_id, Date.parse(x.devolvido_em));
+      } catch { /* sem a coluna: segue como antes */ }
       for (const c of arr.filter((c: any) => !c.humano && c.ultima_em && Date.now() - Date.parse(c.ultima_em) < 10 * 60000).slice(0, 15)) {
         if (!c.tel8 || foraS.has(c.tel8)) continue;
         const t = await ultimaHumana(c.chat_id);
-        if (t > 0 && Date.now() - t < 10 * 60000) {
+        if (t > 0 && Date.now() - t < 10 * 60000 && t > (devolvidoEm.get(c.chat_id) || 0)) {
           try { await gm(`/chat/${encodeURIComponent(c.chat_id)}/start-human`, { method: "PUT" }); c.humano = true; assumidas++; } catch { /* próxima rodada */ }
         }
       }
@@ -2177,6 +2183,9 @@ Deno.serve(async (req) => {
         await rest(auth, "funil_whats?chat_id=eq." + id, {
           method: "PATCH", body: JSON.stringify({ humano: p.acao === "assumir" }),
         });
+        if (p.acao === "devolver") {   // guarda a hora da devolução (a sincronização respeita e não tira a Bia de novo)
+          try { await dbs("funil_whats?chat_id=eq." + id, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ devolvido_em: new Date().toISOString() }) }); } catch { /* coluna ausente */ }
+        }
         // devolveu para a Bia: ela lê o que ficou sem resposta e responde
         if (p.acao === "devolver") emSegundoPlano(biaRetoma(p.chatId, "Bia (retomou)"));
         return json({ ok: true });
