@@ -1527,11 +1527,19 @@ async function relatorioCobranca(teste = false) {
       .map((f) => "• " + nome(f) + (f.dados?.local ? " (" + f.dados.local + ")" : "") + " — encaminhado em " + dBR(f.dados.presencialEncaminhado) + ", há " + dias(f.dados.presencialEncaminhado) + " dia(s)");
     const semReg = meus.filter((f) => f.dados?.etapa === "agendou" && f.dados?.dataConsulta && f.dados.dataConsulta < hoje && dias(f.dados.dataConsulta) <= 30 && !f.dados?.consultaRegistradaEm)
       .map((f) => "• " + nome(f) + " — consulta em " + dBR(f.dados.dataConsulta) + (f.dados?.horaConsulta ? " às " + f.dados.horaConsulta : "") + ": compareceu? pediu exames?");
-    const retorno = fs.filter((f) => !["perdido", "noshow"].includes(f.dados?.etapa) && String(f.dados?.demo || "") !== "true"
+    const aguardando = fs.filter((f) => !["perdido", "noshow"].includes(f.dados?.etapa) && String(f.dados?.demo || "") !== "true"
+      && !(f.dados?.presencialEncaminhado && !f.dados?.dataConsulta)
       && f.dados?.dataProximaAcao && f.dados.dataProximaAcao <= hoje
       && (() => { const a = sa(f.dados?.proximaAcao); return a.startsWith("cobrar") && (a.includes(chave) || (a.includes("retorno do dr") && String(f.cirurgiao_email || f.dados?.cirurgiao || "").toLowerCase() === email)); })())
-      .map((f) => "• " + nome(f) + " — " + String(f.dados.proximaAcao).replace(/^cobrar\s*(o|a)?\s*(dr\.?\s*\S+|retorno d[oa] [^:]+)?:?\s*/i, "").slice(0, 120));
-    const n = pres.length + semReg.length + retorno.length;
+      .sort((a, b) => String(b.dados.dataProximaAcao).localeCompare(String(a.dados.dataProximaAcao)));
+    const recentes = aguardando.filter((f) => dias(f.dados.dataProximaAcao) <= 45);
+    const antigos = aguardando.length - recentes.length;
+    const retorno = recentes.map((f) => {
+      const det = String(f.dados.proximaAcao).replace(/^cobrar\s*(o|a)?\s*(dr[a]?\.?\s*\S+|retorno d[oa] [^:]+|\S+)?\s*:?\s*/i, "").trim();
+      return "• " + nome(f) + " — " + (det.length > 3 ? det.slice(0, 110) : "retorno sobre o caso") + " (desde " + dBR(f.dados.dataProximaAcao) + ")";
+    });
+    if (antigos) retorno.push("• + " + antigos + " caso(s) mais antigo(s), de mais de 45 dias — estão na sua área do site");
+    const n = pres.length + semReg.length + recentes.length;
     if (!n) continue;
     const partes = [c.nome + ", tudo bem? Pendências da Alinha Face (" + dBR(hoje) + "):"];
     if (pres.length) partes.push("", "*Presencial — a secretária já marcou?*", ...pres);
