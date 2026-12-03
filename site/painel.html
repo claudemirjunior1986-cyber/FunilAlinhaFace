@@ -2382,12 +2382,14 @@ function abrirEnc(id){
 }
 
 // Análise da IA (para o diretor): a última análise fica salva; "Gerar nova" pede outra à IA (leva cerca de 1 minuto)
+var VOLTA_IA = null;   // {filtro, rolagem, id} quando a ficha foi aberta pela Análise da IA
 async function abrirAnaliseIA(){
+  const volta = VOLTA_IA; VOLTA_IA = null;
   fecharOverlays();
-  const scrim = el("div","scrim"); scrim.addEventListener("click",fecharOverlays);
+  const scrim = el("div","scrim"); scrim.addEventListener("click",()=>{ VOLTA_IA = null; fecharOverlays(); });
   const m = el("div","modal"); m.style.width="min(820px,96vw)"; m.setAttribute("role","dialog"); m.setAttribute("aria-label","Análise da IA");
   const h = el("header"); h.append(el("h2",null,"🤖 Análise da IA — casos com potencial de cirurgia"));
-  const x = el("button","btn btn-ghost btn-sm","Fechar"); x.addEventListener("click",fecharOverlays); h.appendChild(x); m.appendChild(h);
+  const x = el("button","btn btn-ghost btn-sm","Fechar"); x.addEventListener("click",()=>{ VOLTA_IA = null; fecharOverlays(); }); h.appendChild(x); m.appendChild(h);
   const b = el("div","body"); m.appendChild(b);
   const f = el("footer");
   const quando = el("span","hint"); quando.style.marginRight="auto"; quando.style.alignSelf="center";
@@ -2409,9 +2411,9 @@ async function abrirAnaliseIA(){
       b.appendChild(el("div","legend","Todos os casos, do que mais pede atenção agora para o que menos pede"));
       const chips = el("div"); chips.style.cssText="display:flex;gap:6px;flex-wrap:wrap";
       const lista = el("div"); lista.style.cssText="display:flex;flex-direction:column;gap:8px";
-      let filtro = "";
+      let filtro = (volta && volta.filtro) || "";
       [["","Todos"],["alta","Chance alta"],["media","Chance média"],["baixa","Chance baixa"]].forEach(([k,l])=>{
-        const c = el("button","btn btn-sm"+(k===""?" btn-primary":""),l);
+        const c = el("button","btn btn-sm"+(k===filtro?" btn-primary":""),l);
         c.addEventListener("click",()=>{ filtro=k; chips.querySelectorAll("button").forEach(x=>x.classList.remove("btn-primary")); c.classList.add("btn-primary"); desenhar(); });
         chips.appendChild(c);
       });
@@ -2422,14 +2424,16 @@ async function abrirAnaliseIA(){
         return ["perdido","cir_feita","posop"].includes(p.etapa) || (c.etapa && p.etapa!==c.etapa)
           || (p.historico||[]).some(hh=>String(hh.data||"")>diaAn); };
       const tratados = a.casos.filter(atualizado);
+      const abreFichaIA = (id)=>{ VOLTA_IA = { filtro, rolagem: b.scrollTop, id }; fecharOverlays(); abrirDrawer(id); };
       const desenhar = ()=>{ lista.innerHTML="";
       a.casos.filter(c=>!atualizado(c)).filter(c=>!filtro || String(c.chance||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()===filtro).forEach((c,i)=>{
         const k=String(c.chance||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
         const card = el("div","ia-caso");
+        if(volta && volta.id===c.id){ card.style.outline = "2px solid var(--accent)"; card.style.outlineOffset = "2px"; }
         const t = el("div","topo");
         t.append(el("span","meta",(i+1)+"."));
         const nm = el("a",null,c.nome||"Sem nome"); nm.title="Abrir a ficha";
-        nm.addEventListener("click",()=>{ if(pacientes.has(c.id)){ fecharOverlays(); abrirDrawer(c.id); } else toast("Essa ficha não está mais no funil."); });
+        nm.addEventListener("click",()=>{ if(pacientes.has(c.id)) abreFichaIA(c.id); else toast("Essa ficha não está mais no funil."); });
         const nb = el("b"); nb.appendChild(nm); t.appendChild(nb);
         if(c.chance) t.appendChild(el("span","ia-ch "+k,"chance "+c.chance));
         if(c.nota!=null) t.appendChild(el("span","meta","atenção "+c.nota+"/100"));
@@ -2445,7 +2449,7 @@ async function abrirAnaliseIA(){
         const det = document.createElement("details"); det.className="leads-bia";
         const sm = document.createElement("summary"); sm.textContent = "Já atualizados depois da análise · "+tratados.length; det.appendChild(sm);
         tratados.forEach(c=>{ const p = pacientes.get(c.id); const card = el("div","ia-caso");
-          const nm = el("a",null,c.nome||"Sem nome"); nm.addEventListener("click",()=>{ if(p){ fecharOverlays(); abrirDrawer(c.id); } });
+          const nm = el("a",null,c.nome||"Sem nome"); nm.addEventListener("click",()=>{ if(p) abreFichaIA(c.id); });
           const t = el("div","topo"); const nb=el("b"); nb.appendChild(nm); t.appendChild(nb); card.appendChild(t);
           const etq = p ? (STAGES.find(e=>e.k===p.etapa)||{}).l || p.etapa : "fora do funil";
           const ult = p && (p.historico||[]).length ? p.historico[p.historico.length-1] : null;
@@ -2463,6 +2467,7 @@ async function abrirAnaliseIA(){
   try{
     const { data } = await FUNIL.sb.from("funil_config").select("v").eq("k","analise_ia").maybeSingle();
     mostrar(data && data.v ? JSON.parse(data.v) : null);
+    if(volta && volta.rolagem) b.scrollTop = volta.rolagem;
   }catch(e){ mostrar(null); }
   gerar.addEventListener("click", async ()=>{
     gerar.disabled = true; const t0 = gerar.textContent; gerar.textContent = "A IA está analisando… (1 a 2 min)";
@@ -2904,6 +2909,7 @@ function abrirDrawer(id, pre){
 
   const h = el("header");
   h.append(el("h2",null, id ? "Ficha do paciente" : "Novo paciente"));
+  if(VOLTA_IA){ const bv = el("button","btn btn-sm","← Voltar à análise"); bv.title = "Fecha a ficha sem salvar e volta para a Análise da IA"; bv.addEventListener("click",fecharOverlays); h.appendChild(bv); }
   const bx = el("button","btn btn-ghost btn-sm","Fechar"); bx.addEventListener("click",fecharOverlays); h.appendChild(bx);
   d.appendChild(h);
 
@@ -2920,7 +2926,7 @@ function abrirDrawer(id, pre){
     ab.addEventListener("click", e => {
       e.preventDefault();
       const d = String(campoTel.querySelector("input").value||"").replace(/\D/g,"");
-      fecharOverlays(); trocarModo("whats");
+      VOLTA_IA = null; fecharOverlays(); trocarModo("whats");
       let tent = 0;
       const tentar = () => {
         if(typeof WA === "undefined" || (!WA.chats.size && tent++ < 20)){ setTimeout(tentar, 300); return; }
@@ -3277,7 +3283,11 @@ async function abrirTeleconsulta(p){
   scrim.addEventListener("click",()=>{ scrim.remove(); m.remove(); });
   document.body.append(scrim, m);
 }
-function fecharOverlays(){ document.querySelectorAll(".scrim,.drawer,.modal").forEach(n=>n.remove()); }
+function fecharOverlays(){
+  document.querySelectorAll(".scrim,.drawer,.modal").forEach(n=>n.remove());
+  // ficha aberta a partir da Análise da IA: ao fechar (e não abrir outra janela no lugar), volta para a análise onde estava
+  if(VOLTA_IA) setTimeout(()=>{ if(VOLTA_IA && !document.querySelector(".drawer,.modal")) abrirAnaliseIA(); }, 0);
+}
 document.addEventListener("keydown",e=>{ if(e.key==="Escape") fecharOverlays(); });
 
 /* ============ importação ============ */
