@@ -370,6 +370,7 @@
   .hist{display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto}
   .hist-item{display:flex;gap:9px;font-size:12.5px;align-items:baseline;border-bottom:1px dashed var(--line);padding-bottom:5px}
   .hist-d{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);flex:none}
+  .follow-box{border-left:3px solid var(--accent, #234f64)}
 
   /* ---------- relatórios ---------- */
   .rel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
@@ -1727,7 +1728,13 @@ function cardDe(p){
     c.appendChild(l);
   }else if(p.historico && p.historico.length){
     const u = p.historico[p.historico.length-1];
-    c.appendChild(el("div","line feito","✓ "+u.texto+" · "+dataBR(u.data)));
+    c.appendChild(el("div","line feito","✓ "+u.texto+" · "+dataBR(u.data)+(u.por?" · "+u.por:"")));
+  }
+  if(p.ultimoFollow && p.ultimoFollow.texto){
+    const uf = p.ultimoFollow, lf = el("div","line");
+    lf.style.color = "var(--ink-2)";
+    lf.textContent = "📌 "+(uf.por?uf.por+": ":"")+String(uf.texto).slice(0,70)+(String(uf.texto).length>70?"…":"")+" · "+dataBR(uf.data);
+    c.appendChild(lf);
   }
   if(p.ultimaMensagem){
     const um = el("div","line"); um.style.color="var(--ink-3)"; um.style.fontFamily="var(--font-body)";
@@ -1838,7 +1845,7 @@ function renderTable(){
     }else tdAcao.appendChild(el("div",null,"—"));
     if(p.historico && p.historico.length){
       const u = p.historico[p.historico.length-1];
-      tdAcao.appendChild(el("div","hint","✓ "+u.texto+" · "+dataBR(u.data)));
+      tdAcao.appendChild(el("div","hint","✓ "+u.texto+" · "+dataBR(u.data)+(u.por?" · "+u.por:"")));
     }
     tr.appendChild(tdAcao);
     tb.appendChild(tr);
@@ -2933,6 +2940,53 @@ function abrirDrawer(id, pre){
   const g1b = el("div","grid2");
   g1b.append(campo("Cidade / UF", inp("f_cidade","text",p.cidade||"","São Paulo · SP")), campo("Origem do lead", sel("f_origem",ORIGENS,p.origem,"Selecione")));
   fs1.append(g1,g1b); b.appendChild(fs1);
+
+  // FOLLOW-UP: registra na hora o que foi feito/combinado com o paciente, com o nome de quem fez e, se quiser, a data para cobrar
+  if(id){
+    const fsF = el("fieldset","follow-box"); fsF.append(el("div","legend","📌 Follow-up"));
+    const fus = (p.historico||[]).filter(h=>h && h.tipo==="follow").slice(-6).reverse();
+    if(fus.length){
+      const ulF = el("div","hist");
+      fus.forEach(h=>{ const li = el("div","hist-item");
+        li.append(el("span","hist-d",dataBR(h.data)+(h.hora?" "+h.hora:"")),
+          el("span",null,(h.por?"👤 "+h.por+": ":"")+String(h.texto||"").replace(/^Follow-up: /,"")));
+        ulF.appendChild(li); });
+      fsF.appendChild(ulF);
+    }else fsF.appendChild(el("div","hint","Nenhum follow-up ainda. Escreva o que você fez ou combinou com o paciente — fica com o seu nome e a data, para a equipe ver."));
+    const txF = el("textarea"); txF.id = "f_follow"; txF.rows = 2;
+    txF.placeholder = "Ex.: Paciente vai agendar para a semana que vem. Preciso cobrar ela.";
+    const dtF = inp("f_follow_dt","date","");
+    const atalhos = el("div","rc-ficha-bts");
+    [["Amanhã",1],["Em 3 dias",3],["Semana que vem",7]].forEach(([t,n])=>{
+      const bt = el("button","btn btn-sm btn-ghost",t); bt.type = "button";
+      bt.addEventListener("click",()=>{ dtF.value = somaDias(hoje(), n); });
+      atalhos.appendChild(bt);
+    });
+    const gF = el("div","grid2");
+    gF.append(campo("O que você fez / combinou", txF), campo("Cobrar em (opcional)", dtF));
+    const btF = el("button","btn btn-sm btn-primary","Registrar follow-up"); btF.type = "button"; btF.style.marginTop = "8px";
+    btF.addEventListener("click", async ()=>{
+      const texto = txF.value.replace(/\s+/g," ").trim();
+      if(!texto){ txF.focus(); toast("Escreva o que foi feito ou combinado."); return; }
+      const cobrar = dtF.value;
+      if(cobrar && cobrar < hoje()){ dtF.focus(); toast("A data de cobrança não pode ser no passado."); return; }
+      btF.disabled = true; btF.textContent = "Salvando…";
+      // parte da versão que está AGORA no banco, para não apagar nada que outra pessoa salvou
+      let base = pacientes.get(id) || p;
+      if(FUNIL.sb){ try{ const fr = await FUNIL.sb.from("funil_pacientes").select("dados").eq("id", id).maybeSingle(); if(fr.data && fr.data.dados) base = Object.assign({id}, fr.data.dados); }catch(e){} }
+      const q = Object.assign({}, base);
+      const agora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit"});
+      q.historico = (q.historico||[]).concat([{ data:hoje(), hora:agora, tipo:"follow", por:FUNIL._nome||"", cobrarEm:cobrar||"",
+        texto:"Follow-up: "+texto+(cobrar?" · cobrar em "+dataBR(cobrar):"") }]).slice(-40);
+      q.ultimoFollow = { data:hoje(), hora:agora, por:FUNIL._nome||"", texto };
+      if(cobrar){ q.proximaAcao = ("Cobrar: "+texto).slice(0,120); q.dataProximaAcao = cobrar; }
+      await salvar(q);
+      toast(cobrar ? "Follow-up registrado. A cobrança aparece na Rotina do dia em "+dataBR(cobrar)+"." : "Follow-up registrado.");
+      abrirDrawer(id);
+    });
+    fsF.append(gF, atalhos, btF);
+    b.appendChild(fsF);
+  }
 
   const fs2 = el("fieldset"); fs2.append(el("div","legend","Etapa do funil"));
   const stSel = el("select"); stSel.id="f_etapa";
