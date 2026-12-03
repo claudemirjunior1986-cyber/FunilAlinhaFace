@@ -1845,6 +1845,24 @@ Deno.serve(async (req) => {
             + "\nÚltima mensagem da Bia: \"" + String(c.ultima).slice(0, 200) + "\"\nResponda pelo painel: https://funil-alinhaface.pages.dev/painel.html");
         }
       } catch (e) { console.log("transferencia: erro", String(e)); }
+      // a Bia mandou a APRESENTAÇÃO de contato novo para quem já é paciente (tem ficha andando): avisa o Junior e a Ana na hora
+      try {
+        const APRES = /obrigad[oa] pelo seu contato com a alinha face/i;
+        const hdrA = { apikey: SR, Authorization: "Bearer " + SR };
+        for (const c of arr) {
+          if (c.ultima_de !== "assistant" || !c.ultima_em || Date.now() - Date.parse(c.ultima_em) > 5 * 60000) continue;
+          if (!c.tel8 || foraS.has(c.tel8) || !APRES.test(String(c.ultima || ""))) continue;
+          const fr = await fetch(SB_URL + `/rest/v1/funil_pacientes?select=id,dados&dados->>telefone=like.*${c.tel8}&limit=1`, { headers: hdrA }).then((r) => r.ok ? r.json() : []);
+          const d = fr[0]?.dados; if (!d) continue;
+          const antiga = d.criadoEm && Date.now() - Date.parse(d.criadoEm) > 2 * 86400000;
+          if (!antiga && ["", "novo", "triagem"].includes(String(d.etapa || ""))) continue;
+          const novo = await rpc("abrir_alerta", { p_tipo: "bia_frase", p_chave: "apresentacao:" + c.chat_id + ":" + new Date().toISOString().slice(0, 10),
+            p_titulo: "Bia tratou " + (c.nome || "paciente") + " como contato novo — responda pelo funil", p_detalhe: c.ultima, p_chat: c.chat_id });
+          if (novo) await avisarJuniorAna("⚠️ *A Bia tratou uma paciente da casa como contato novo*\nPaciente: " + (d.nome || c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+            + (d.proximaAcao ? "\nNa ficha: " + String(d.proximaAcao).slice(0, 120) : "")
+            + "\nEla mandou a apresentação padrão. Responda você pelo painel: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("apresentacao: erro", String(e)); }
       // lead que VOLTOU: conversa antiga (2+ dias) em que o paciente mandou de novo o quiz do site ou a mensagem do anúncio.
       // Marca na ficha e põe na Rotina da Ana (a Bia já responde retomando de onde parou, pelo comportamento dela).
       let voltaram = 0;
