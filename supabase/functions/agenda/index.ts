@@ -391,7 +391,7 @@ async function googleVincular(p: any) {
 
 // quem atende este paciente
 function rota(estado: string, mod: string) {
-  if (!estado) return { tipo: "perguntar", instrucao: "Mande no campo estado a SIGLA do estado (UF) da cidade que a pessoa disse (ex.: Ilhéus = BA, Campinas = SP, Caxias do Sul = RS) e use esta intenção de novo, sem perguntar nada à pessoa. Só pergunte o estado se a cidade não foi dita." };
+  if (!estado) return { tipo: "perguntar", instrucao: "Mande no campo estado a CIDADE que a pessoa disse (o sistema descobre o estado sozinho) e use esta intenção de novo, sem perguntar nada à pessoa. Se ela ainda não disse a cidade, pergunte só a cidade. Nunca pergunte o estado." };
   if (!mod) {
     // oferece só o presencial mais perto (nunca Salvador/Porto Alegre para quem mora em SP, por exemplo)
     const perto = estado === "SP" ? "São Paulo" : NORDESTE.includes(estado) ? "Salvador" : estado === "RS" ? "Porto Alegre" : "";
@@ -523,6 +523,33 @@ const DDD_UF: Record<string, string> = { "11":"SP","12":"SP","13":"SP","14":"SP"
   "51":"RS","53":"RS","54":"RS","55":"RS","61":"DF","62":"GO","64":"GO","63":"TO","65":"MT","66":"MT","67":"MS","68":"AC","69":"RO",
   "71":"BA","73":"BA","74":"BA","75":"BA","77":"BA","79":"SE","81":"PE","87":"PE","82":"AL","83":"PB","84":"RN","85":"CE","88":"CE","86":"PI","89":"PI",
   "91":"PA","93":"PA","94":"PA","92":"AM","97":"AM","95":"RR","96":"AP","98":"MA","99":"MA" };
+// estado pela CIDADE que a pessoa disse (tabela funil_cidades, 5.570 municípios do IBGE). A Bia nunca pergunta o estado.
+// Ordem: sigla escrita ("Campinas/SP") → nome do estado ou capital → cidade (nome igual ou contido na frase) → estado citado no texto.
+// Cidade com o mesmo nome em mais de um estado: desempata pelo DDD do telefone.
+async function ufInteligente(texto: string, tel: string): Promise<{ uf: string; cidade?: string; duvida?: string[] }> {
+  const s = semAcento(texto).replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return { uf: "" };
+  if (s.length === 2 && SIGLAS.has(s.toUpperCase())) return { uf: s.toUpperCase() };
+  const sig = s.split(" ").reverse().find((w) => w.length === 2 && SIGLAS.has(w.toUpperCase()));
+  if (sig && s.split(" ").length > 1) return { uf: sig.toUpperCase() };
+  if (ESTADOS[s]) return { uf: ESTADOS[s] };
+  const limpo = s.replace(/^(eu )?(moro|resido|sou|estou|fico|vivo)( aqui)?( em| de| no| na)? /, "").replace(/^(cidade de|municipio de|aqui em|em|de) /, "").trim();
+  try {
+    const r = await fetch(SB_URL + "/rest/v1/rpc/cidades_no_texto", { method: "POST",
+      headers: { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json" }, body: JSON.stringify({ p_texto: limpo }) });
+    const rows: any[] = r.ok ? await r.json() : [];
+    if (rows.length) {
+      const top = rows.filter((x) => x.exata === rows[0].exata && String(x.nome).length === String(rows[0].nome).length);
+      const ufs = [...new Set(top.map((x) => x.uf))];
+      if (ufs.length === 1) return { uf: ufs[0], cidade: top[0].nome };
+      const d = String(tel || "").replace(/\D/g, "");
+      const pelaDDD = d.length >= 12 && d.startsWith("55") ? DDD_UF[d.slice(2, 4)] : "";
+      if (pelaDDD && ufs.includes(pelaDDD)) return { uf: pelaDDD, cidade: top[0].nome };
+      return { uf: "", cidade: top[0].nome, duvida: ufs };
+    }
+  } catch { /* sem a tabela: segue */ }
+  return { uf: uf(s) };
+}
 async function estadoPorTelefone(tel: string): Promise<string> {
   const d = String(tel || "").replace(/\D/g, "");
   const t8 = d.slice(-8);
@@ -602,8 +629,14 @@ Deno.serve(async (req) => {
     catch { return json({ ok: false, instrucao: "Não consegui consultar agora. Se a pessoa já for paciente, transfira para a equipe." }); }
   }
   ORIGEM = /^google/.test(acao) ? "Agenda Google do Dr. Gustavo" : acao === "presencial_auto" ? "Sistema (presencial automatico)" : "Bia (WhatsApp)";
-  let est = uf(p.estado || p.uf || p.cidade || "");
-  if (!est && ["horarios", "agendar"].includes(acao)) est = await estadoPorTelefone(p.telefone || p.contact_phone || p.phone || String(p.chat_id || "").split("@")[0]);
+  const telP = p.telefone || p.contact_phone || p.phone || String(p.chat_id || "").split("@")[0];
+  const achou = await ufInteligente([p.cidade, p.estado, p.uf].filter(Boolean).join(" "), telP);
+  let est = achou.uf;
+  if (!est && achou.duvida?.length && ["horarios", "agendar", "presencial"].includes(acao)) {
+    return json({ ok: false, motivo: "cidade_em_mais_de_um_estado", cidade: achou.cidade, estados: achou.duvida,
+      instrucao: `Existe ${achou.cidade} em ${achou.duvida.join(", ")}. Pergunte só: "${achou.cidade} de qual estado?" e use esta intenção de novo com a resposta.` });
+  }
+  if (!est && ["horarios", "agendar"].includes(acao)) est = await estadoPorTelefone(telP);
   const mod = modalidade(p.modalidade || "");
   // a intenção de agendar também serve para DESMARCAR (cancelar = "sim")
   if (/^s/i.test(String(p.cancelar || "").trim()) || acao === "cancelar") {
@@ -638,7 +671,7 @@ Deno.serve(async (req) => {
       if (!ms.length) return json({ ok: false, motivo: "sem_conversa" });
       const pac = ms.filter((m) => m.de === "p").map((m) => m.texto);
       const cidade = respostaA(ms, /cidade|estado|onde (voc[eê] )?mora/i);
-      const est2 = uf(cidade) || uf(p.estado || "");
+      const est2 = (await ufInteligente(cidade, p.telefone || "")).uf || uf(p.estado || "");
       const tudo = pac.join(" ");
       const pref = respostaA(ms, /dias|per[ií]odo|hor[áa]rio/i);
       const chave = medicoPresencial(est2, /moema|ira[ií]/i.test(tudo) ? "Moema" : /mooca/i.test(tudo) ? "Mooca" : "", pref);
