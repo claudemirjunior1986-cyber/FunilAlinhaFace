@@ -1082,6 +1082,31 @@ const SYS_AUDITORIA = "Você audita o atendimento da Bia, assistente de WhatsApp
 async function comportamentoBia() {
   try { return await (await fetch("https://raw.githubusercontent.com/claudemirjunior1986-cyber/FunilAlinhaFace/main/docs/bia_ia365_prompt.txt")).text(); } catch { return ""; }
 }
+async function gmGPT(path: string, init: RequestInit = {}) {
+  const t = Deno.env.get("GPTMAKER_TOKEN");
+  if (!t) throw new Error("sem GPTMAKER_TOKEN");
+  const r = await fetch("https://api.gptmaker.ai/v2" + path, { ...init, headers: { Authorization: "Bearer " + t, "Content-Type": "application/json", ...(init.headers || {}) } });
+  if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (await r.text()).slice(0, 150));
+  const tx = await r.text(); try { return JSON.parse(tx); } catch { return tx; }
+}
+async function transcreverGPTMaker(url: string): Promise<string> {
+  // como era antes de 02/12: manda o áudio para o agente "Resumo de Consultas" do GPT Maker, que transcreve sozinho
+  const nomeConv = "TX" + Date.now() + Math.random().toString(36).slice(2, 7);
+  try { await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); } catch { /* o agente não responde a áudio; a transcrição fica na conversa */ }
+  let texto = "", chatId = "";
+  for (let t = 0; t < 30 && !texto; t++) {
+    await new Promise((r) => setTimeout(r, t ? 3000 : 1500));
+    const cs = await gmGPT(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${nomeConv}`).catch(() => []);
+    const c = (Array.isArray(cs) ? cs : (cs?.data || [])).find((x: any) => x.name === nomeConv);
+    if (!c) continue;
+    chatId = c.id;
+    const ms = await gmGPT(`/chat/${c.id}/messages?page=1&pageSize=5`).catch(() => []);
+    const a = (Array.isArray(ms) ? ms : (ms?.data || [])).find((m: any) => m.type === "AUDIO" || m.audioUrl);
+    if (a && a.midiaContent) texto = String(a.midiaContent);
+  }
+  if (chatId) { try { await gmGPT(`/chat/${chatId}`, { method: "DELETE" }); } catch { /* ok */ } }
+  return texto.trim();
+}
 async function gmVelho(path: string) {
   const t = Deno.env.get("GPTMAKER_TOKEN");
   if (!t) throw new Error("sem GPTMAKER_TOKEN");
@@ -2068,7 +2093,6 @@ Deno.serve(async (req) => {
         return json({ ok: true, chatId });
       }
       case "transcrever": {
-        if (!Deno.env.get("OPENAI_API_KEY")) return json({ erro: "transcrição indisponível: falta o segredo OPENAI_API_KEY (o áudio fica guardado)" }, 503);
         const sala = String(p.sala || ""), caminho = String(p.caminho || "");
         if (!/^[0-9a-f-]{36}$/i.test(sala) || !caminho.startsWith("tele/" + sala + "/")) return json({ erro: "trecho inválido" }, 400);
         const rr = await rest(auth, "funil_teleconsultas?select=id,consentimento,transcricao&id=eq." + sala);
@@ -2084,21 +2108,21 @@ Deno.serve(async (req) => {
         });
         if (!sg.ok) return json({ erro: "não achei o áudio" }, 404);
         const url = SB_URL + "/storage/v1" + (await sg.json()).signedURL;
-        // transcrição pelo Whisper (OpenAI) desde 02/12/2026 — o GPT Maker foi encerrado
-        const au = await fetch(url);
-        if (!au.ok) return json({ erro: "não consegui baixar o áudio" }, 502);
-        const blob = await au.blob();
-        const nomeArq = caminho.split("/").pop() || "trecho.webm";
-        const fd = new FormData();
-        fd.append("file", new File([blob], nomeArq, { type: blob.type || "audio/webm" }));
-        fd.append("model", "whisper-1");
-        fd.append("language", "pt");
-        fd.append("prompt", "Consulta de cirurgia bucomaxilofacial (ATM, ortognática). Convênios: Amil, Unimed, Bradesco Saúde, SulAmérica, Hapvida, NotreDame Intermédica.");
-        const tw = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + Deno.env.get("OPENAI_API_KEY") }, body: fd });
-        const jw: any = await tw.json().catch(() => ({}));
-        if (!tw.ok) return json({ erro: "transcrição falhou: " + String(jw?.error?.message || tw.status).slice(0, 200) }, 502);   // o áudio fica guardado
-        let texto = String(jw?.text || "").trim();
-        if (!texto) texto = "[trecho sem fala reconhecível]";
+        // transcrição: GPT Maker (agente "Resumo de Consultas", como sempre foi); se houver OPENAI_API_KEY, usa o Whisper
+        let texto = "";
+        if (Deno.env.get("OPENAI_API_KEY")) {
+          const au = await fetch(url);
+          if (!au.ok) return json({ erro: "não consegui baixar o áudio" }, 502);
+          const blob = await au.blob();
+          const fd = new FormData();
+          fd.append("file", new File([blob], caminho.split("/").pop() || "trecho.webm", { type: blob.type || "audio/webm" }));
+          fd.append("model", "whisper-1"); fd.append("language", "pt");
+          const tw = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + Deno.env.get("OPENAI_API_KEY") }, body: fd });
+          const jw: any = await tw.json().catch(() => ({}));
+          if (tw.ok) texto = String(jw?.text || "").trim();
+        }
+        if (!texto) { try { texto = await transcreverGPTMaker(url); } catch (e) { return json({ erro: "transcrição falhou: " + String(e).slice(0, 200) }, 502); } }
+        if (!texto) return json({ erro: "a transcrição não ficou pronta (o áudio fica guardado)" }, 504);   // áudio NÃO é apagado
         // transcrito: apaga o áudio do Storage (como antes)
         await fetch(SB_URL + "/storage/v1/object/anexos/" + caminho, { method: "DELETE", headers: { apikey: SB_KEY, Authorization: auth } });
         if (!texto) return json({ erro: "a transcrição não ficou pronta" }, 504);
