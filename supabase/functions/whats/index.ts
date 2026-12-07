@@ -470,7 +470,7 @@ async function marcarUrgentes(arr: any[], fora: Set<string>) {
 
 // mensagem de encerramento que não pede resposta: só emoji/figurinha/reação, "ok", "obrigado", "👍", "combinado"…
 const FECHO_RE = /^[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*(?:(?:ok+|okay|obrigad[oa]s?|muito obrigad[oa]|obg|grat[ao]|valeu|vlw|certo|combinado|beleza|blz|t[aá] (?:bom|bem|certo|[oó]timo)|perfeito|show|top|joia|j[oó]ia|[oó]timo|entendi|de nada|am[eé]m|kk+|rs+|boa noite|bom dia|boa tarde|at[eé] (?:mais|logo|amanh[aã])|tchau)[\s\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f!.,]*)*$/iu;
-const ehFecho = (t: unknown) => { const x = String(t ?? "").trim(); return !x || /^\[(figurinha|sticker|rea[cç][aã]o|reaction)\]/i.test(x) || (x.length <= 40 && FECHO_RE.test(x)); };
+const ehFecho = (t: unknown) => { const x = String(t ?? "").trim(); return /^\[(figurinha|sticker|rea[cç][aã]o|reaction)\]/i.test(x) || (!!x && x.length <= 40 && FECHO_RE.test(x)); };  // vazio = áudio/foto sem legenda: pede resposta (07/12, caso Salete)
 async function vigiar(arr: any[], fora: Set<string>) {
   const res: Record<string, unknown> = {};
   const agora = Date.now();
@@ -1752,10 +1752,10 @@ Deno.serve(async (req) => {
       const ultimaHumana = async (chatId: string) => {
         try {
           const ms = (await gm(`/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=30`) || []).map(mensagem).filter(Boolean);
-          const env = await dbs(`funil_whats_envios?select=texto&chat_id=eq.${encodeURIComponent(chatId)}&por=in.(avisos@alinhaface,bia@alinhaface)&order=em.desc&limit=30`)
+          const env = await dbs(`funil_whats_envios?select=texto&chat_id=eq.${encodeURIComponent(chatId)}&por=in.(avisos@alinhaface,bia@alinhaface,retomada@alinhaface,faltou@alinhaface)&order=em.desc&limit=30`)
             .then((r) => r.ok ? r.json() : []).catch(() => []);
           const auto = new Set((env as any[]).map((x) => String(x.texto || "").trim().slice(0, 120)));
-          return ms.filter((m: any) => m.de === "equipe" && m.em && !/^(Lembrete automático|Aviso automático|Funil)$/.test(String(m.quem || "")) && !auto.has(String(m.texto || "").trim().slice(0, 120)))
+          return ms.filter((m: any) => m.de === "equipe" && m.em && !/^(Lembrete automático|Aviso automático|Funil|Bia \(retomada\)|Bia \(remarcar falta\))$/.test(String(m.quem || "")) && !auto.has(String(m.texto || "").trim().slice(0, 120)))
             .map((m: any) => Date.parse(m.em)).sort((a: number, b: number) => b - a)[0] || 0;
         } catch { return -1; }
       };
