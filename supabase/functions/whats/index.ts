@@ -1785,6 +1785,7 @@ Deno.serve(async (req) => {
           if (!c.humano || !c.tel8 || foraS.has(c.tel8)) continue;               // cirurgiões e contatos ignorados ficam com a equipe
           if (c.ultima_de !== "user" || !c.ultima_em) continue;                   // só paciente esperando
           if (ehFecho(c.ultima)) continue;                                        // "👍/obrigado" não pede resposta
+          if (!String(c.ultima || "").trim()) continue;                           // áudio/foto sem texto: a Bia não ouve; o Junior e a Ana são avisados (abaixo)
           const espera = Date.now() - Date.parse(c.ultima_em);
           // regra do Junior (02/12): paciente esperando 7 min sem resposta da equipe -> a Bia assume com base na conversa
           if (espera < 7 * 60000 || espera > 6 * 3600000) continue;
@@ -1869,6 +1870,21 @@ Deno.serve(async (req) => {
             + "\nEla mandou a apresentação padrão. Responda você pelo painel: https://funil-alinhaface.pages.dev/painel.html");
         }
       } catch (e) { console.log("apresentacao: erro", String(e)); }
+      // paciente mandou ÁUDIO: a Bia não ouve áudio. Avisa o Junior e a Ana no WhatsApp para ouvirem e tocarem o assunto (1 vez por áudio)
+      try {
+        for (const c of arr) {
+          if (c.ultima_de !== "user" || !c.ultima_em || Date.now() - Date.parse(c.ultima_em) > 10 * 60000) continue;
+          if (!c.tel8 || foraS.has(c.tel8) || String(c.ultima || "").trim()) continue;   // só mensagem sem texto
+          const ms = (await gm(`/chat/${encodeURIComponent(c.chat_id)}/messages?page=1&pageSize=8`) || []).map(mensagem).filter(Boolean)
+            .filter((m: any) => m.em).sort((a: any, b: any) => Date.parse(a.em) - Date.parse(b.em));
+          const ult = ms[ms.length - 1];
+          if (!ult || ult.de !== "paciente" || !(String(ult.tipo || "").toUpperCase() === "AUDIO" || ult.audio)) continue;
+          const novo = await rpc("abrir_alerta", { p_tipo: "audio", p_chave: "audio:" + c.chat_id + ":" + (ult.id || ult.em),
+            p_titulo: "Áudio de " + (c.nome || "paciente") + " — ouvir e responder", p_detalhe: "Paciente mandou áudio", p_chat: c.chat_id });
+          if (novo) await avisarJuniorAna("🎤 *Paciente mandou áudio*\nPaciente: " + (c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+            + "\nA Bia não ouve áudio. Ouçam e toquem o assunto pelo painel: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("audio: erro", String(e)); }
       // lead que VOLTOU: conversa antiga (2+ dias) em que o paciente mandou de novo o quiz do site ou a mensagem do anúncio.
       // Marca na ficha e põe na Rotina da Ana (a Bia já responde retomando de onde parou, pelo comportamento dela).
       let voltaram = 0;
