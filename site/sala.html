@@ -309,6 +309,7 @@ function gravIniciar(){
   if(!G.n && linha && linha.transcricao) G.n = (String(linha.transcricao).match(/\[Trecho /g) || []).length;
   G.ativo = true; G.pausado = false; $("#grav").hidden = false; $("#grav").classList.remove("pausa"); $("#bGrav").textContent = "Pausar";
   gravNovoTrecho();
+  vivoIniciar();
   gravStatus();
 }
 function gravNovoTrecho(){
@@ -347,28 +348,63 @@ function gravEnviar(blob, n){
       const { error } = await sb.functions.invoke("whats", { body: { acao:"transcrever", sala: SALA, caminho, soMedico: soMed } });
       if(error) throw error;
       G.feitos++;
-    }catch(e){ G.erros++; console.warn("trecho", n, e); }
+    }catch(e){ if(!V.ligado) G.erros++; console.warn("trecho", n, e); }
     G.pend--; gravStatus();
   });
 }
 function gravStatus(){
   const t = $("#gravT"); if(!t) return;
-  const extra = G.pend ? " · transcrevendo " + G.pend + "…" : (G.feitos ? " · " + G.feitos + " trecho(s) transcrito(s)" : "");
+  const extra = V.ligado ? (V.total ? " · transcrevendo ao vivo ✔" : " · transcrição ao vivo ligada") : (G.pend ? " · transcrevendo " + G.pend + "…" : (G.feitos ? " · " + G.feitos + " trecho(s) transcrito(s)" : ""));
   t.textContent = (G.pausado ? "Gravação pausada" : (G.soMedico ? "Gravando só a sua voz para o resumo" : "Gravando áudio para o resumo")) + extra + (G.erros ? " · ⚠ " + G.erros + " falhou" : "");
 }
 $("#bGrav").addEventListener("click", ()=>{
   if(!G.ativo) return;
-  if(G.pausado){ G.pausado = false; $("#grav").classList.remove("pausa"); $("#bGrav").textContent = "Pausar"; gravNovoTrecho(); }
-  else { G.pausado = true; gravParar(); $("#grav").classList.add("pausa"); $("#bGrav").textContent = "Retomar"; }
+  if(G.pausado){ G.pausado = false; $("#grav").classList.remove("pausa"); $("#bGrav").textContent = "Pausar"; gravNovoTrecho(); vivoPausar(false); }
+  else { G.pausado = true; gravParar(); vivoPausar(true); $("#grav").classList.add("pausa"); $("#bGrav").textContent = "Retomar"; }
   gravStatus();
 });
+/* ---------- transcrição AO VIVO pelo próprio Chrome do médico (grátis, desde 07/12/2026) ----------
+   O navegador reconhece a fala do microfone do médico e o texto vai para a transcrição da consulta a cada minuto.
+   Funciona no Chrome/Edge (computador e Android). O áudio continua sendo gravado e guardado como antes. */
+const V = { rec:null, ligado:false, buf:"", total:0, timer:null, bloco:0 };
+function vivoIniciar(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(EH_PACIENTE || V.ligado || !SR) return;
+  V.ligado = true;
+  const novo = () => {
+    if(!V.ligado) return;
+    const r = new SR(); r.lang = "pt-BR"; r.continuous = true; r.interimResults = false;
+    r.onresult = ev => { for(let i = ev.resultIndex; i < ev.results.length; i++){ if(ev.results[i].isFinal){ const t = ev.results[i][0].transcript.trim(); if(t){ V.buf += (V.buf ? " " : "") + t; V.total += t.length; } } } gravStatus(); };
+    r.onerror = e => { if(e.error === "not-allowed" || e.error === "service-not-allowed"){ V.ligado = false; } };
+    r.onend = () => { if(V.ligado && !G.pausado) setTimeout(novo, 300); };
+    try{ r.start(); V.rec = r; }catch(e){ setTimeout(novo, 1000); }
+  };
+  novo();
+  V.timer = setInterval(vivoSalvar, 60000);
+}
+async function vivoSalvar(){
+  if(!V.buf.trim() || !linha) return;
+  const texto = V.buf.trim(); V.buf = "";
+  try{
+    const { data } = await sb.from("funil_teleconsultas").select("transcricao").eq("id", SALA).maybeSingle();
+    const atual = (data && data.transcricao) || "";
+    const cab = "[Ao vivo " + (++V.bloco) + (G.soMedico ? " · só a voz do médico" : "") + "]";
+    const nova = (atual + "\n\n" + cab + "\n" + texto).trim();
+    await sb.from("funil_teleconsultas").update({ transcricao: nova }).eq("id", SALA);
+    linha.transcricao = nova;
+  }catch(e){ V.buf = texto + " " + V.buf; console.warn("transcrição ao vivo", e); }
+}
+function vivoPausar(p){ if(!V.rec) return; if(p){ try{ V.rec.stop(); }catch(e){} } else if(V.ligado){ try{ V.rec.start(); }catch(e){} } }
+async function vivoParar(){ V.ligado = false; clearInterval(V.timer); try{ V.rec && V.rec.stop(); }catch(e){} await new Promise(r=>setTimeout(r,1200)); await vivoSalvar(); }
+
 async function gerarResumo(){
   $("#blocoResumo").hidden = false; $("#bRefazer").hidden = true;
   const st = $("#resumoStatus"); st.className = "msg info";
   st.textContent = "Terminando de transcrever o áudio…";
   // espera o último trecho fechar e terminar de transcrever (pode ter entrado na fila agora)
   try{ await Promise.race([G.parada || Promise.resolve(), new Promise(r=>setTimeout(r,8000))]); }catch(e){}
-  await G.fila;
+  await vivoParar();
+  if(V.total) await Promise.race([G.fila, new Promise(r=>setTimeout(r,5000))]); else await G.fila;
   st.textContent = "Escrevendo o resumo (leva alguns segundos)…";
   const { data, error } = await sb.functions.invoke("whats", { body: { acao:"resumir", sala: SALA } });
   if(error || !data || !data.resumo){
