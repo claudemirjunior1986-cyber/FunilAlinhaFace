@@ -1089,32 +1089,6 @@ async function gmGPT(path: string, init: RequestInit = {}) {
   if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (await r.text()).slice(0, 150));
   const tx = await r.text(); try { return JSON.parse(tx); } catch { return tx; }
 }
-let gptDiag = "";
-async function transcreverGPTMaker(url: string): Promise<string> {
-  gptDiag = "";
-  // como era antes de 02/12: manda o áudio para o agente "Resumo de Consultas" do GPT Maker, que transcreve sozinho
-  const nomeConv = "TX" + Date.now() + Math.random().toString(36).slice(2, 7);
-  try { const pr = await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); gptDiag = "post ok " + JSON.stringify(pr).slice(0, 150);
-    if (pr && pr.success === false) {
-      try { const ag = await gmGPT(`/agent/${AGENTE_RESUMO}`); gptDiag += " | agente: " + JSON.stringify(ag).slice(0, 400); } catch (e) { gptDiag += " | agente: " + String(e).slice(0, 150); }
-      try { const ws = await gmGPT(`/workspace/${WORKSPACE}/credits`); gptDiag += " | creditos: " + JSON.stringify(ws).slice(0, 200); } catch (e) { gptDiag += " | creditos: " + String(e).slice(0, 120); }
-      return "";
-    } } catch (e) { gptDiag = "post: " + String(e).slice(0, 200); }
-  let texto = "", chatId = "";
-  for (let t = 0; t < 30 && !texto; t++) {
-    await new Promise((r) => setTimeout(r, t ? 3000 : 1500));
-    const cs = await gmGPT(`/workspace/${WORKSPACE}/chats?page=1&pageSize=3&query=${nomeConv}`).catch(() => []);
-    const c = (Array.isArray(cs) ? cs : (cs?.data || [])).find((x: any) => x.name === nomeConv);
-    if (!c) continue;
-    chatId = c.id;
-    const ms = await gmGPT(`/chat/${c.id}/messages?page=1&pageSize=5`).catch(() => []);
-    gptDiag = gptDiag.split(" | ")[0] + " | chat ok | msgs: " + JSON.stringify((Array.isArray(ms) ? ms : (ms?.data || [])).map((m: any) => [m.type, m.role, !!m.audioUrl, String(m.midiaContent || m.text || "").slice(0, 40)])).slice(0, 300);
-    const a = (Array.isArray(ms) ? ms : (ms?.data || [])).find((m: any) => m.type === "AUDIO" || m.audioUrl);
-    if (a && a.midiaContent) texto = String(a.midiaContent);
-  }
-  if (chatId) { try { await gmGPT(`/chat/${chatId}`, { method: "DELETE" }); } catch { /* ok */ } }
-  return texto.trim();
-}
 async function gmVelho(path: string) {
   const t = Deno.env.get("GPTMAKER_TOKEN");
   if (!t) throw new Error("sem GPTMAKER_TOKEN");
@@ -2116,7 +2090,7 @@ Deno.serve(async (req) => {
         });
         if (!sg.ok) return json({ erro: "não achei o áudio" }, 404);
         const url = SB_URL + "/storage/v1" + (await sg.json()).signedURL;
-        // transcrição: GPT Maker (agente "Resumo de Consultas", como sempre foi); se houver OPENAI_API_KEY, usa o Whisper
+        // transcrição pelo Whisper (OpenAI). O GPT Maker não é mais usado (07/12, decisão do Junior)
         let texto = "";
         if (Deno.env.get("OPENAI_API_KEY")) {
           const au = await fetch(url);
@@ -2129,8 +2103,8 @@ Deno.serve(async (req) => {
           const jw: any = await tw.json().catch(() => ({}));
           if (tw.ok) texto = String(jw?.text || "").trim();
         }
-        if (!texto) { try { texto = await transcreverGPTMaker(url); } catch (e) { return json({ erro: "transcrição falhou: " + String(e).slice(0, 200) }, 502); } }
-        if (!texto) return json({ erro: "a transcrição não ficou pronta (o áudio fica guardado)", diag: gptDiag }, 504);   // áudio NÃO é apagado
+        if (!Deno.env.get("OPENAI_API_KEY")) return json({ erro: "transcrição indisponível: falta o segredo OPENAI_API_KEY (o áudio fica guardado)" }, 503);
+        if (!texto) return json({ erro: "a transcrição não ficou pronta (o áudio fica guardado)" }, 504);   // áudio NÃO é apagado
         // transcrito: apaga o áudio do Storage (como antes)
         await fetch(SB_URL + "/storage/v1/object/anexos/" + caminho, { method: "DELETE", headers: { apikey: SB_KEY, Authorization: auth } });
         if (!texto) return json({ erro: "a transcrição não ficou pronta" }, 504);
