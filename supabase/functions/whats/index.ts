@@ -1089,10 +1089,12 @@ async function gmGPT(path: string, init: RequestInit = {}) {
   if (!r.ok) throw new Error("GPT Maker " + r.status + ": " + (await r.text()).slice(0, 150));
   const tx = await r.text(); try { return JSON.parse(tx); } catch { return tx; }
 }
+let gptDiag = "";
 async function transcreverGPTMaker(url: string): Promise<string> {
+  gptDiag = "";
   // como era antes de 02/12: manda o áudio para o agente "Resumo de Consultas" do GPT Maker, que transcreve sozinho
   const nomeConv = "TX" + Date.now() + Math.random().toString(36).slice(2, 7);
-  try { await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); } catch { /* o agente não responde a áudio; a transcrição fica na conversa */ }
+  try { const pr = await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); gptDiag = "post ok " + JSON.stringify(pr).slice(0, 150); } catch (e) { gptDiag = "post: " + String(e).slice(0, 200); }
   let texto = "", chatId = "";
   for (let t = 0; t < 30 && !texto; t++) {
     await new Promise((r) => setTimeout(r, t ? 3000 : 1500));
@@ -1101,6 +1103,7 @@ async function transcreverGPTMaker(url: string): Promise<string> {
     if (!c) continue;
     chatId = c.id;
     const ms = await gmGPT(`/chat/${c.id}/messages?page=1&pageSize=5`).catch(() => []);
+    gptDiag = gptDiag.split(" | ")[0] + " | chat ok | msgs: " + JSON.stringify((Array.isArray(ms) ? ms : (ms?.data || [])).map((m: any) => [m.type, m.role, !!m.audioUrl, String(m.midiaContent || m.text || "").slice(0, 40)])).slice(0, 300);
     const a = (Array.isArray(ms) ? ms : (ms?.data || [])).find((m: any) => m.type === "AUDIO" || m.audioUrl);
     if (a && a.midiaContent) texto = String(a.midiaContent);
   }
@@ -2122,7 +2125,7 @@ Deno.serve(async (req) => {
           if (tw.ok) texto = String(jw?.text || "").trim();
         }
         if (!texto) { try { texto = await transcreverGPTMaker(url); } catch (e) { return json({ erro: "transcrição falhou: " + String(e).slice(0, 200) }, 502); } }
-        if (!texto) return json({ erro: "a transcrição não ficou pronta (o áudio fica guardado)" }, 504);   // áudio NÃO é apagado
+        if (!texto) return json({ erro: "a transcrição não ficou pronta (o áudio fica guardado)", diag: gptDiag }, 504);   // áudio NÃO é apagado
         // transcrito: apaga o áudio do Storage (como antes)
         await fetch(SB_URL + "/storage/v1/object/anexos/" + caminho, { method: "DELETE", headers: { apikey: SB_KEY, Authorization: auth } });
         if (!texto) return json({ erro: "a transcrição não ficou pronta" }, 504);
