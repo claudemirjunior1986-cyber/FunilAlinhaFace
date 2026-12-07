@@ -1094,7 +1094,12 @@ async function transcreverGPTMaker(url: string): Promise<string> {
   gptDiag = "";
   // como era antes de 02/12: manda o áudio para o agente "Resumo de Consultas" do GPT Maker, que transcreve sozinho
   const nomeConv = "TX" + Date.now() + Math.random().toString(36).slice(2, 7);
-  try { const pr = await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); gptDiag = "post ok " + JSON.stringify(pr).slice(0, 150); } catch (e) { gptDiag = "post: " + String(e).slice(0, 200); }
+  try { const pr = await gmGPT(`/agent/${AGENTE_RESUMO}/conversation`, { method: "POST", body: JSON.stringify({ contextId: nomeConv, chatName: nomeConv, audio: url }) }); gptDiag = "post ok " + JSON.stringify(pr).slice(0, 150);
+    if (pr && pr.success === false) {
+      try { const ag = await gmGPT(`/agent/${AGENTE_RESUMO}`); gptDiag += " | agente: " + JSON.stringify(ag).slice(0, 400); } catch (e) { gptDiag += " | agente: " + String(e).slice(0, 150); }
+      try { const ws = await gmGPT(`/workspace/${WORKSPACE}/credits`); gptDiag += " | creditos: " + JSON.stringify(ws).slice(0, 200); } catch (e) { gptDiag += " | creditos: " + String(e).slice(0, 120); }
+      return "";
+    } } catch (e) { gptDiag = "post: " + String(e).slice(0, 200); }
   let texto = "", chatId = "";
   for (let t = 0; t < 30 && !texto; t++) {
     await new Promise((r) => setTimeout(r, t ? 3000 : 1500));
