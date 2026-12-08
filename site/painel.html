@@ -2386,6 +2386,7 @@ function abrirEnc(id){
 // Análise da IA (para o diretor): a última análise fica salva; "Gerar nova" pede outra à IA (leva cerca de 1 minuto)
 var VOLTA_IA = null;   // {filtro, rolagem, id} quando a ficha foi aberta pela Análise da IA
 async function abrirAnaliseIA(){
+  document.getElementById("voltaAnalise")?.remove();
   const volta = VOLTA_IA; VOLTA_IA = null;
   fecharOverlays();
   const scrim = el("div","scrim"); scrim.addEventListener("click",()=>{ VOLTA_IA = null; fecharOverlays(); });
@@ -3001,7 +3002,8 @@ function abrirDrawer(id, pre){
     ab.addEventListener("click", e => {
       e.preventDefault();
       const d = String(campoTel.querySelector("input").value||"").replace(/\D/g,"");
-      VOLTA_IA = null; fecharOverlays(); trocarModo("whats");
+      const veioDaIA = VOLTA_IA; VOLTA_IA = null; fecharOverlays(); trocarModo("whats");
+      if(veioDaIA) mostrarVoltaAnalise(veioDaIA);
       let tent = 0;
       const tentar = () => {
         if(typeof WA === "undefined" || (!WA.chats.size && tent++ < 20)){ setTimeout(tentar, 300); return; }
@@ -3357,6 +3359,16 @@ async function abrirTeleconsulta(p){
   ops.append(bx, be, bc, bw); m.appendChild(ops);
   scrim.addEventListener("click",()=>{ scrim.remove(); m.remove(); });
   document.body.append(scrim, m);
+}
+// Abriu a conversa a partir de uma ficha da Análise da IA: botão fixo para voltar à análise (no mesmo filtro e posição)
+function mostrarVoltaAnalise(volta){
+  document.getElementById("voltaAnalise")?.remove();
+  const bt = document.createElement("button");
+  bt.id = "voltaAnalise"; bt.className = "btn"; bt.textContent = "← Voltar à Análise da IA";
+  bt.title = "Volta para a Análise da IA, no mesmo ponto em que você estava";
+  bt.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:60;background:#1e3a5f;color:#fff;border:0;border-radius:99px;padding:10px 16px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer";
+  bt.addEventListener("click", ()=>{ bt.remove(); VOLTA_IA = volta; abrirAnaliseIA(); });
+  document.body.appendChild(bt);
 }
 function fecharOverlays(){
   document.querySelectorAll(".scrim,.drawer,.modal").forEach(n=>n.remove());
