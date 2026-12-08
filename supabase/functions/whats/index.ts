@@ -1481,6 +1481,53 @@ async function recuperarFaltosos(p: any) {
   return out;
 }
 
+// ---------- pesquisa com quem consultou e parou (combinado com o Junior em 08/12/2026) ----------
+// Etapas compareceu / exames pedidos / exames entregues, consulta há 21+ dias (ou sem data) e conversa parada há 14+ dias.
+// Cada paciente recebe 1 vez a cada 90 dias. A Bia continua a conversa (regra "PESQUISA DE QUEM PAROU" no prompt).
+async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: string[] } = {}) {
+  const out: any = { simular: !!p.simular, candidatos: [], enviadas: 0, puladas: [] };
+  const agora = new Date(); const hSP = (agora.getUTCHours() + 21) % 24; const dSP = new Date(agora.getTime() - 3 * 3600000).getUTCDay();
+  if (!p.simular && !p.ids && (dSP === 0 || dSP === 6 || hSP < 9 || hSP >= 18)) return { ...out, fora_do_horario: true };
+  const saud = hSP < 12 ? "bom dia" : hSP < 18 ? "boa tarde" : "boa noite";
+  const fs: any[] = await dbs("funil_pacientes?select=id,dados&dados->>etapa=in.(compareceu,exames_sol,exames_ok)&limit=500").then((r) => r.ok ? r.json() : []);
+  const tels = [...new Set(fs.map((f) => so8(String(f.dados?.telefone || ""))).filter(Boolean))];
+  const ws: any[] = tels.length ? await dbs(`funil_whats?select=tel8,chat_id,ultima_em&tel8=in.(${tels.join(",")})&order=ultima_em.desc`).then((r) => r.ok ? r.json() : []) : [];
+  const W = new Map<string, any>(); for (const w of ws) if (!W.has(w.tel8)) W.set(w.tel8, w);
+  const dias = (s: string) => s ? (Date.now() - Date.parse(s)) / 86400000 : 9999;
+  for (const f of fs) {
+    const d = f.dados || {}; const t8 = so8(String(d.telefone || "")); if (!t8) continue;
+    if (p.ids && !p.ids.includes(f.id)) continue;
+    const w = W.get(t8);
+    if (!p.ids) {
+      if (d.dataConsulta && dias(d.dataConsulta) < 21) continue;
+      if (w && dias(w.ultima_em) < 14) continue;
+      if (d.pesquisaParadoEm && dias(d.pesquisaParadoEm) < 90) continue;
+    }
+    out.candidatos.push({ id: f.id, nome: d.nome, tel: t8.slice(-4) });
+  }
+  const lote = out.candidatos.slice(0, p.limite || 15);
+  for (const c of lote) {
+    const f = fs.find((x) => x.id === c.id); const d = f.dados || {};
+    const pn = String(d.nome || "").trim().split(/\s+/)[0] || "";
+    const nome = pn ? pn.charAt(0).toUpperCase() + pn.slice(1).toLowerCase() : "";
+    const msg = `Olá${nome ? ", " + nome : ""}, ${saud}! Tudo bem? Aqui é da Alinha Face 😊\n\nVi que você passou em avaliação com nossa equipe e o seu atendimento acabou não seguindo adiante.\n\nQueremos sempre melhorar, então a sua opinião é muito importante para nós. O que aconteceu?\n1️⃣ Faltou retorno da nossa parte\n2️⃣ Decidi não seguir com o tratamento agora\n3️⃣ Questão de valor ou do plano de saúde\n4️⃣ Fiz ou vou fazer em outro lugar\n5️⃣ Outro motivo\nE se ainda quiser seguir, é só me dizer que retomamos de onde paramos!`;
+    if (p.simular) { out.puladas.push("simulado: " + (nome || "(sem nome)") + " " + c.tel); continue; }
+    try {
+      const tel = String(d.telefone || "").replace(/\D/g, "");
+      await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (pesquisa)" });
+      const hoje = new Date().toISOString();
+      const novo = { ...d, pesquisaParadoEm: hoje, atualizadoEm: hoje,
+        historico: [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje.slice(0, 10), por: "Bia", texto: "Pesquisa de quem parou enviada (por que não seguiu adiante)." }] };
+      await dbs("funil_pacientes?id=eq." + encodeURIComponent(c.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Bia (pesquisa)" }, body: JSON.stringify({ dados: novo }) });
+      const w = W.get(so8(tel));
+      if (w?.chat_id) await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w.chat_id, texto: msg, por: "pesquisa@alinhaface", por_nome: "Bia (pesquisa)" }) });
+      out.enviadas++;
+      await new Promise((r) => setTimeout(r, 1500));
+    } catch (e) { out.puladas.push("erro " + c.tel + ": " + String((e as Error).message).slice(0, 60)); }
+  }
+  return out;
+}
+
 // ---------- resumo diário (19h) só para o Junior ----------
 async function resumoDiario(teste = false) {
   const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
@@ -1728,6 +1775,9 @@ Deno.serve(async (req) => {
   if (p.acao === "relatorio_cobranca") {
     try { return json(await relatorioCobranca(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
+  if (p.acao === "pesquisa_parados") {
+    try { return json(await pesquisaParados({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "resumo_diario") {
     try { return json(await resumoDiario(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
@@ -1759,10 +1809,10 @@ Deno.serve(async (req) => {
       const ultimaHumana = async (chatId: string) => {
         try {
           const ms = (await gm(`/chat/${encodeURIComponent(chatId)}/messages?page=1&pageSize=30`) || []).map(mensagem).filter(Boolean);
-          const env = await dbs(`funil_whats_envios?select=texto&chat_id=eq.${encodeURIComponent(chatId)}&por=in.(avisos@alinhaface,bia@alinhaface,retomada@alinhaface,faltou@alinhaface)&order=em.desc&limit=30`)
+          const env = await dbs(`funil_whats_envios?select=texto&chat_id=eq.${encodeURIComponent(chatId)}&por=in.(avisos@alinhaface,bia@alinhaface,retomada@alinhaface,faltou@alinhaface,pesquisa@alinhaface)&order=em.desc&limit=30`)
             .then((r) => r.ok ? r.json() : []).catch(() => []);
           const auto = new Set((env as any[]).map((x) => String(x.texto || "").trim().slice(0, 120)));
-          return ms.filter((m: any) => m.de === "equipe" && m.em && !/^(Lembrete automático|Aviso automático|Funil|Bia \(retomada\)|Bia \(remarcar falta\))$/.test(String(m.quem || "")) && !auto.has(String(m.texto || "").trim().slice(0, 120)))
+          return ms.filter((m: any) => m.de === "equipe" && m.em && !/^(Lembrete automático|Aviso automático|Funil|Bia \(retomada\)|Bia \(remarcar falta\)|Bia \(pesquisa\))$/.test(String(m.quem || "")) && !auto.has(String(m.texto || "").trim().slice(0, 120)))
             .map((m: any) => Date.parse(m.em)).sort((a: number, b: number) => b - a)[0] || 0;
         } catch { return -1; }
       };
@@ -2180,6 +2230,7 @@ Deno.serve(async (req) => {
       }
       case "faltosos_teste": return json(await recuperarFaltosos({ simular: p.simular !== false, limite: Number(p.limite) || 5 }));
       case "resumo_diario_teste": return json(await resumoDiario(true));
+      case "pesquisa_parados_teste": return json(await pesquisaParados({ simular: p.simular !== false, limite: Number(p.limite) || 15, ids: Array.isArray(p.ids) ? p.ids : undefined }));
       case "relatorio_cobranca_teste": return json(await relatorioCobranca(true));
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
