@@ -1528,6 +1528,45 @@ async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: st
   return out;
 }
 
+// ---------- reativação única dos leads de implantes que pararam no quiz antigo (09/12/2026) ----------
+// A lista (id da ficha, nome, telefone) é gravada pelo painel em funil_config k='reativar_implantes' e é apagada
+// depois do envio. Pula quem teve qualquer conversa nova depois que a lista foi montada.
+async function reativarImplantes(p: { simular?: boolean } = {}) {
+  const out: any = { simular: !!p.simular, enviadas: 0, puladas: [] as string[] };
+  const cfg: any[] = await dbs("funil_config?select=v&k=eq.reativar_implantes").then((r) => r.ok ? r.json() : []);
+  if (!cfg[0]?.v) return { ...out, sem_lista: true };
+  const L = typeof cfg[0].v === "string" ? JSON.parse(cfg[0].v) : cfg[0].v;
+  const criado = Date.parse(L.criadoEm || "") || 0;
+  const hSP = (new Date().getUTCHours() + 21) % 24;
+  const saud = hSP < 12 ? "Bom dia" : hSP < 18 ? "Boa tarde" : "Boa noite";
+  for (const c of (L.lista || []) as any[]) {
+    const t8 = so8(String(c.tel || ""));
+    const w: any[] = await dbs(`funil_whats?select=chat_id,ultima_em&tel8=eq.${t8}&order=ultima_em.desc&limit=1`).then((r) => r.ok ? r.json() : []);
+    if (w[0]?.ultima_em && Date.parse(w[0].ultima_em) > criado) { out.puladas.push("conversa nova " + t8.slice(-4)); continue; }
+    const msg = `Oi${c.nome ? ", " + c.nome : ""}! ${saud} 😊 Aqui é a Bia, da Alinha Implantes. Você falou com a gente sobre dentes fixos e acabamos não continuando. Esta semana ainda tenho horários para a avaliação cortesia, on-line ou presencial em Salvador, e nela o especialista mostra as condições especiais do 13º. Quer que eu reserve um horário para você?`;
+    if (p.simular) { out.puladas.push("simulado: " + (c.nome || "(sem nome)") + " " + t8.slice(-4)); continue; }
+    try {
+      const tel = String(c.tel).replace(/\D/g, "");
+      await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      if (w[0]?.chat_id) await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w[0].chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada)" }) });
+      if (c.id) {
+        const f: any[] = await dbs("funil_pacientes?select=dados&id=eq." + encodeURIComponent(c.id)).then((r) => r.ok ? r.json() : []);
+        if (f[0]) { const d = f[0].dados || {}; const hoje = new Date().toISOString();
+          await dbs("funil_pacientes?id=eq." + encodeURIComponent(c.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Bia (retomada)" },
+            body: JSON.stringify({ dados: { ...d, atualizadoEm: hoje, historico: [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje.slice(0, 10), por: "Bia", texto: "Reativação dos leads de implantes enviada (convite para agendar)." }] } }) }); }
+      }
+      out.enviadas++;
+      await new Promise((r) => setTimeout(r, 1500));
+    } catch (e) { out.puladas.push("erro " + t8.slice(-4) + ": " + String((e as Error).message).slice(0, 60)); }
+  }
+  if (!p.simular) {
+    await dbs("funil_config?k=eq.reativar_implantes", { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    const erros = out.puladas.filter((x: string) => x.startsWith("erro")).length;
+    await avisarJuniorAna(`🦷 *Reativação implantes*: ${out.enviadas} mensagens enviadas` + (out.puladas.length ? ` · ${out.puladas.length - erros} pulados (já tinham voltado a conversar)` + (erros ? ` · ${erros} com erro` : "") : "") + ". Quem responder segue com a Bia no fluxo novo.");
+  }
+  return out;
+}
+
 // ---------- resumo diário (19h) só para o Junior ----------
 async function resumoDiario(teste = false) {
   const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
@@ -1777,6 +1816,9 @@ Deno.serve(async (req) => {
   }
   if (p.acao === "pesquisa_parados") {
     try { return json(await pesquisaParados({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  if (p.acao === "reativar_implantes") {
+    try { return json(await reativarImplantes({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "resumo_diario") {
     try { return json(await resumoDiario(false)); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
@@ -2231,6 +2273,7 @@ Deno.serve(async (req) => {
       case "faltosos_teste": return json(await recuperarFaltosos({ simular: p.simular !== false, limite: Number(p.limite) || 5 }));
       case "resumo_diario_teste": return json(await resumoDiario(true));
       case "pesquisa_parados_teste": return json(await pesquisaParados({ simular: p.simular !== false, limite: Number(p.limite) || 15, ids: Array.isArray(p.ids) ? p.ids : undefined }));
+      case "reativar_implantes_teste": return json(await reativarImplantes({ simular: true }));
       case "relatorio_cobranca_teste": return json(await relatorioCobranca(true));
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
