@@ -1502,6 +1502,7 @@ async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: st
       if (d.dataConsulta && dias(d.dataConsulta) < 21) continue;
       if (w && dias(w.ultima_em) < 14) continue;
       if (d.pesquisaParadoEm && dias(d.pesquisaParadoEm) < 90) continue;
+      if (d.reguaExame?.d4 && dias(d.reguaExame.d4) < 60) continue;   // já está na régua do exame (071)
     }
     out.candidatos.push({ id: f.id, nome: d.nome, tel: t8.slice(-4) });
   }
@@ -1984,6 +1985,56 @@ Deno.serve(async (req) => {
             + "\nA Bia não ouve áudio. Ouçam e toquem o assunto pelo painel: https://funil-alinhaface.pages.dev/painel.html");
         }
       } catch (e) { console.log("audio: erro", String(e)); }
+      // régua do exame (071): o paciente respondeu à pergunta do exame → marca na ficha (a régua para) e avisa o Junior e a Ana.
+      // A Bia já responde com a solução do motivo, pelo comportamento dela.
+      try {
+        const hdrE = { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json", "x-origem": "Sistema do WhatsApp (régua do exame)" };
+        const recentes = arr.filter((c: any) => c.tel8 && c.ultima_em && Date.now() - Date.parse(c.ultima_em) < 15 * 60000);
+        if (recentes.length) {
+          const fr: any[] = await fetch(SB_URL + "/rest/v1/funil_pacientes?select=id,dados&dados->reguaExame->>d4=not.is.null&dados->reguaExame->>respondeu=is.null&limit=300", { headers: hdrE }).then((r) => r.ok ? r.json() : []);
+          const T = new Map<string, any>(); for (const f of fr) { const t8 = so8(f.dados?.telefone); if (t8) T.set(t8, f); }
+          for (const c of recentes) {
+            const f = T.get(c.tel8); if (!f) continue;
+            const rg = f.dados.reguaExame || {};
+            const envio = Math.max(...["d4_em", "d7_em", "d14_em"].map((k) => Date.parse(rg[k] || "") || 0));
+            if (!envio || Date.parse(c.ultima_em) <= envio + 30000) continue;
+            const ms = (await gm(`/chat/${encodeURIComponent(c.chat_id)}/messages?page=1&pageSize=10`) || []).map(mensagem).filter(Boolean);
+            const resp = ms.filter((m: any) => m.de === "paciente" && m.em && Date.parse(m.em) > envio + 30000).sort((a: any, b: any) => Date.parse(a.em) - Date.parse(b.em));
+            if (!resp.length) continue;
+            const agoraE = new Date().toISOString();
+            const texto = resp.map((m: any) => String(m.texto || "").trim() || "[" + String(m.tipo || "mídia").toLowerCase() + "]").join(" / ").slice(0, 300);
+            const novoD = { ...f.dados, atualizadoEm: agoraE, reguaExame: { ...rg, respondeu: agoraE, resposta: texto },
+              historico: [...(Array.isArray(f.dados.historico) ? f.dados.historico : []), { data: agoraE.slice(0, 10), por: "Bia", texto: "Respondeu à pergunta do exame: " + texto }] };
+            await fetch(SB_URL + "/rest/v1/funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { ...hdrE, Prefer: "return=minimal" }, body: JSON.stringify({ dados: novoD }) });
+            const motivo: Record<string, string> = { "1": "valor do exame", "2": "plano/autorização", "3": "não sabe onde fazer", "4": "falta de tempo", "5": "já fez o exame", "6": "outro motivo" };
+            const n1 = (texto.match(/^\s*([1-6])\b/) || [])[1];
+            await avisarJuniorAna("📋 *Paciente respondeu sobre o exame*\nPaciente: " + (f.dados.nome || c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+              + "\nResposta: \"" + texto + "\"" + (n1 ? " → " + motivo[n1] : "")
+              + "\nA Bia já está ajudando com a solução; vale acompanhar: https://funil-alinhaface.pages.dev/painel.html");
+          }
+        }
+      } catch (e) { console.log("regua_exame: erro", String(e)); }
+      // pergunta de paciente sem resposta há 24h numa conversa "com a equipe": devolve para a Bia responder e avisa o Junior e a Ana
+      try {
+        const hdrH = { apikey: SR, Authorization: "Bearer " + SR, "Content-Type": "application/json" };
+        const de = new Date(Date.now() - 7 * 86400000).toISOString(), ate = new Date(Date.now() - 24 * 3600000).toISOString();
+        const hs: any[] = await fetch(SB_URL + `/rest/v1/funil_whats?select=chat_id,tel8,nome,ultima,ultima_em&humano=is.true&ultima_de=eq.user&ultima_em=gte.${de}&ultima_em=lte.${ate}&order=ultima_em.desc&limit=20`, { headers: hdrH }).then((r) => r.ok ? r.json() : []);
+        let feitas = 0;
+        for (const h of hs) {
+          if (feitas >= 5) break;
+          if (!h.tel8 || foraS.has(h.tel8) || !String(h.ultima || "").trim()) continue;   // áudio/foto: fica com a equipe (já tem alerta próprio)
+          const novo = await rpc("abrir_alerta", { p_tipo: "sem_resposta", p_chave: "sem_resposta_24h:" + h.chat_id + ":" + h.ultima_em,
+            p_titulo: (h.nome || "Paciente") + " ficou 24h sem resposta — devolvido para a Bia", p_detalhe: h.ultima, p_chat: h.chat_id });
+          if (!novo) continue;
+          const id = encodeURIComponent(h.chat_id);
+          await gm(`/chat/${id}/stop-human`, { method: "PUT" });
+          await fetch(SB_URL + "/rest/v1/funil_whats?chat_id=eq." + id, { method: "PATCH", headers: { ...hdrH, Prefer: "return=minimal" }, body: JSON.stringify({ humano: false, devolvido_em: new Date().toISOString() }) });
+          emSegundoPlano(biaRetoma(h.chat_id, "Bia (24h sem resposta)"));
+          await avisarJuniorAna("⏰ *Paciente ficou 24h sem resposta*\nPaciente: " + (h.nome || "sem nome") + " · (" + h.tel8.slice(0, 4) + "-" + h.tel8.slice(4) + ")"
+            + "\nÚltima mensagem: \"" + String(h.ultima).slice(0, 200) + "\"\nA conversa estava com a equipe; devolvi para a Bia responder. Se preferir assumir, é pelo painel: https://funil-alinhaface.pages.dev/painel.html");
+          feitas++;
+        }
+      } catch (e) { console.log("sem_resposta_24h: erro", String(e)); }
       // lead que VOLTOU: conversa antiga (2+ dias) em que o paciente mandou de novo o quiz do site ou a mensagem do anúncio.
       // Marca na ficha e põe na Rotina da Ana (a Bia já responde retomando de onde parou, pelo comportamento dela).
       let voltaram = 0;
