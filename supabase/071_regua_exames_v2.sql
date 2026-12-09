@@ -4,6 +4,8 @@
 --   D+45 sem resposta: marca como pausado (sem mensagem).
 -- Para quando o paciente responde (a função "whats" marca reguaExame.respondeu e avisa o Junior e a Ana),
 -- quando a ficha tem exame agendado/realizado, ou etapa perdido/no-show.
+-- Todo mundo começa pela pergunta (D+4 ou depois, até D+44); depois D+7 (3+ dias após a anterior) e D+14 (7+ dias após).
+-- Não começa para quem recebeu a pesquisa de quem parou nos últimos 60 dias ou conversou nos últimos 2 dias.
 -- Envio de segunda a sábado às 10h07 (SP). Substitui a régua da 045 (D+2/D+5/D+8), que fica desligada.
 -- regua_exames_v2(true) só simula: devolve quem receberia o quê, sem enviar nem marcar nada.
 
@@ -17,6 +19,7 @@ declare
   hoje   date := (now() at time zone 'America/Sao_Paulo')::date;
   agora  text := to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
   base   date;
+  ult    date;
   dd     int;
   etapa  text;
   tel    text;
@@ -42,10 +45,20 @@ begin
       case when left(coalesce(d->>'consultaRegistradaEm',''),10) ~ '^\d{4}-\d{2}-\d{2}$' then left(d->>'consultaRegistradaEm',10)::date end);
     continue when base is null or base < hoje - 60;
     dd := hoje - base;
-    etapa := case when dd >= 45 then 'd45' when dd >= 14 then 'd14' when dd >= 7 then 'd7' when dd >= 4 then 'd4' else null end;
-    continue when etapa is null or rg ? etapa;
-    -- d45 só pausa quem recebeu ao menos uma mensagem da régua nova
-    continue when etapa = 'd45' and not (rg ? 'd4' or rg ? 'd7' or rg ? 'd14');
+    -- próximo passo na ordem (todo mundo começa pela pergunta), com intervalo mínimo desde a última mensagem da régua
+    ult := greatest(coalesce((rg->>'d4')::date, '2000-01-01'), coalesce((rg->>'d7')::date, '2000-01-01'), coalesce((rg->>'d14')::date, '2000-01-01'));
+    etapa := case
+      when not rg ? 'd4' then case when dd between 4 and 44 then 'd4' end
+      when not rg ? 'd7' then case when dd >= 7 and hoje - ult >= 3 then 'd7' end
+      when not rg ? 'd14' then case when dd >= 14 and hoje - ult >= 7 then 'd14' end
+      else case when dd >= 45 and hoje - ult >= 14 then 'd45' end end;
+    continue when etapa is null;
+    -- não começa a régua para quem respondeu a pesquisa de quem parou há pouco ou está conversando agora
+    if etapa = 'd4' then
+      continue when coalesce(d->>'pesquisaParadoEm','') ~ '^\d{4}-\d{2}-\d{2}' and left(d->>'pesquisaParadoEm',10)::date > hoje - 60;
+      continue when exists (select 1 from funil_whats w where w.tel8 = right(regexp_replace(coalesce(d->>'telefone',''), '\D', '', 'g'), 8)
+                              and w.ultima_em > now() - interval '2 days');
+    end if;
 
     paciente := coalesce(nullif(d->>'nome',''), r.id); dias := dd; passo := etapa;
     return next;
@@ -80,8 +93,6 @@ begin
     -- marca o passo (e os anteriores, para nunca mandar dois no mesmo dia) e a hora do envio
     rg := rg || jsonb_build_object(etapa, hoje::text, etapa || '_em', agora);
     if etapa = 'd45' then rg := rg || jsonb_build_object('pausado', hoje::text); end if;
-    if etapa in ('d7','d14') and not rg ? 'd4' then rg := rg || jsonb_build_object('d4', hoje::text); end if;
-    if etapa = 'd14' and not rg ? 'd7' then rg := rg || jsonb_build_object('d7', hoje::text); end if;
     update funil_pacientes set dados = jsonb_set(d, '{reguaExame}', rg) where id = r.id;
   end loop;
 end $$;
