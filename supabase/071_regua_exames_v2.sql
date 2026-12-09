@@ -5,6 +5,7 @@
 -- Para quando o paciente responde (a função "whats" marca reguaExame.respondeu e avisa o Junior e a Ana),
 -- quando a ficha tem exame agendado/realizado, ou etapa perdido/no-show.
 -- Todo mundo começa pela pergunta (D+4 ou depois, até D+44); depois D+7 (3+ dias após a anterior) e D+14 (7+ dias após).
+-- Pula quem tem follow-up com "cobrar em" futuro, reguaExame.pularAte futuro ou respondeu sobre o exame nos últimos 14 dias.
 -- Não começa para quem recebeu a pesquisa de quem parou nos últimos 60 dias ou conversou nos últimos 2 dias.
 -- Envio de segunda a sábado às 10h07 (SP). Substitui a régua da 045 (D+2/D+5/D+8), que fica desligada.
 -- regua_exames_v2(true) só simula: devolve quem receberia o quê, sem enviar nem marcar nada.
@@ -40,6 +41,14 @@ begin
     d := r.dados;
     rg := case when jsonb_typeof(d->'reguaExame') = 'object' then d->'reguaExame' else '{}'::jsonb end;
     continue when rg ? 'respondeu' or rg ? 'pausado' or rg ? 'feito';
+    -- a equipe combinou uma data com o paciente (follow-up com "cobrar em" no futuro) ou pediu para pular até uma data
+    continue when coalesce(rg->>'pularAte','') ~ '^\d{4}-\d{2}-\d{2}' and (rg->>'pularAte')::date >= hoje;
+    continue when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(d->'historico') = 'array' then d->'historico' else '[]'::jsonb end) h
+                           where coalesce(h->>'cobrarEm','') ~ '^\d{4}-\d{2}-\d{2}' and (h->>'cobrarEm')::date >= hoje);
+    -- o paciente já respondeu sobre o exame nas últimas 2 semanas (régua antiga): quem conduz é a equipe/Bia
+    continue when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(d->'historico') = 'array' then d->'historico' else '[]'::jsonb end) h
+                           where coalesce(h->>'texto','') ilike 'Respondeu à régua do exame%'
+                             and coalesce(h->>'data','') ~ '^\d{4}-\d{2}-\d{2}' and left(h->>'data',10)::date > hoje - 14);
     base := coalesce(
       case when left(coalesce(d->>'examesPedidosEm',''),10) ~ '^\d{4}-\d{2}-\d{2}$' then left(d->>'examesPedidosEm',10)::date end,
       case when left(coalesce(d->>'consultaRegistradaEm',''),10) ~ '^\d{4}-\d{2}-\d{2}$' then left(d->>'consultaRegistradaEm',10)::date end);
