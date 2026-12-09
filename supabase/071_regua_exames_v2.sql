@@ -45,14 +45,16 @@ begin
     continue when coalesce(rg->>'pularAte','') ~ '^\d{4}-\d{2}-\d{2}' and (rg->>'pularAte')::date >= hoje;
     continue when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(d->'historico') = 'array' then d->'historico' else '[]'::jsonb end) h
                            where coalesce(h->>'cobrarEm','') ~ '^\d{4}-\d{2}-\d{2}' and (h->>'cobrarEm')::date >= hoje);
-    -- o paciente já respondeu sobre o exame nas últimas 2 semanas (régua antiga): quem conduz é a equipe/Bia
-    continue when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(d->'historico') = 'array' then d->'historico' else '[]'::jsonb end) h
-                           where coalesce(h->>'texto','') ilike 'Respondeu à régua do exame%'
-                             and coalesce(h->>'data','') ~ '^\d{4}-\d{2}-\d{2}' and left(h->>'data',10)::date > hoje - 14);
     base := coalesce(
       case when left(coalesce(d->>'examesPedidosEm',''),10) ~ '^\d{4}-\d{2}-\d{2}$' then left(d->>'examesPedidosEm',10)::date end,
       case when left(coalesce(d->>'consultaRegistradaEm',''),10) ~ '^\d{4}-\d{2}-\d{2}$' then left(d->>'consultaRegistradaEm',10)::date end);
     continue when base is null or base < hoje - 60;
+    -- o paciente já respondeu sobre o exame nas últimas 2 semanas (régua antiga): quem conduz é a equipe/Bia.
+    -- Respostas de antes da data do pedido não contam (pedido reenviado: a régua recomeça dessa data).
+    continue when exists (select 1 from jsonb_array_elements(case when jsonb_typeof(d->'historico') = 'array' then d->'historico' else '[]'::jsonb end) h
+                           where coalesce(h->>'texto','') ilike 'Respondeu à régua do exame%'
+                             and coalesce(h->>'data','') ~ '^\d{4}-\d{2}-\d{2}' and left(h->>'data',10)::date > hoje - 14
+                             and left(h->>'data',10)::date >= base);
     dd := hoje - base;
     -- próximo passo na ordem (todo mundo começa pela pergunta), com intervalo mínimo desde a última mensagem da régua
     ult := greatest(coalesce((rg->>'d4')::date, '2000-01-01'), coalesce((rg->>'d7')::date, '2000-01-01'), coalesce((rg->>'d14')::date, '2000-01-01'));
