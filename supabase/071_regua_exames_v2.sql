@@ -108,5 +108,6 @@ end $$;
 revoke all on function public.regua_exames_v2(boolean) from public, anon, authenticated;
 
 -- ligar só depois da simulação aprovada (troca a régua antiga pela nova):
--- select cron.unschedule('regua-exames');
--- select cron.schedule('regua-exames', '7 13 * * 1-6', $$ select count(*) from public.regua_exames_v2(false) $$);   -- 10h07 SP, seg a sáb
+-- ligado em 09/12/2026 (17h20), depois da revisão das fichas:
+select cron.unschedule('regua-exames');
+select cron.schedule('regua-exames', '7 13 * * 1-6', $$ select count(*) from public.regua_exames_v2(false) $$);   -- 10h07 SP, seg a sáb
