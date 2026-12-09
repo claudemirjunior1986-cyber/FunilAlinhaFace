@@ -2023,6 +2023,7 @@ Deno.serve(async (req) => {
         for (const h of hs) {
           if (feitas >= 5) break;
           if (!h.tel8 || foraS.has(h.tel8) || !String(h.ultima || "").trim()) continue;   // áudio/foto: fica com a equipe (já tem alerta próprio)
+          const u = String(h.ultima).trim(); if (ehFecho(u) || (u.length < 12 && !u.includes("?"))) continue;   // "ok", "obrigado"... não precisa de resposta
           const novo = await rpc("abrir_alerta", { p_tipo: "sem_resposta", p_chave: "sem_resposta_24h:" + h.chat_id + ":" + h.ultima_em,
             p_titulo: (h.nome || "Paciente") + " ficou 24h sem resposta — devolvido para a Bia", p_detalhe: h.ultima, p_chat: h.chat_id });
           if (!novo) continue;
