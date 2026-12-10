@@ -15,8 +15,12 @@
 //   status        {}                                -> traz de volta o andamento dos casos (agendador e painel)
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
-const SR = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-const ANON = () => Deno.env.get("SUPABASE_ANON_KEY") || "";
+// chaves do próprio funil: as antigas (service_role/anon) ou, se não existirem, as novas (SUPABASE_SECRET_KEYS / PUBLISHABLE_KEYS)
+function chaveNova(nome: string) {
+  try { const j = JSON.parse(Deno.env.get(nome) || "{}"); return String(j.default || Object.values(j)[0] || ""); } catch { return ""; }
+}
+const SR = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || chaveNova("SUPABASE_SECRET_KEYS");
+const ANON = () => Deno.env.get("SUPABASE_ANON_KEY") || chaveNova("SUPABASE_PUBLISHABLE_KEYS");
 const TA_URL = "https://skmcnsyijmakuaguhtdy.supabase.co";
 const TA_KEY = () => Deno.env.get("TA_SERVICE_KEY") || "";
 const BUCKET = "casos";
