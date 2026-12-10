@@ -2513,7 +2513,7 @@ function abrirReuniao(cir){
   f.appendChild(copiar); m.appendChild(f);
   document.body.append(scrim,m);
 
-  const todos = [...pacientes.values()].filter(p=>REU_ETAPAS.includes(p.etapa));
+  const todos = [...pacientes.values()].filter(p=>REU_ETAPAS.includes(p.etapa) || (p.etapa==="perdido" && p.reuniao && p.reuniao.data===hoje()));
   const cirs = [...new Set(todos.map(p=>p.cirurgiao||""))];
   const sel = el("select"); sel.style.maxWidth="320px";
   const o0 = el("option",null,"Escolha o cirurgião…"); o0.value="__"; sel.appendChild(o0);
@@ -2540,7 +2540,8 @@ function abrirReuniao(cir){
     const hojeR = hoje();
     const feitos = ps.filter(p=>ultimaReu(p) && ultimaReu(p).data===hojeR).length;
     const cont = {}; ps.forEach(p=>{ const r=ultimaReu(p); if(r) cont[r.classe]=(cont[r.classe]||0)+1; });
-    for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]])]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
+    const nPerd = ps.filter(p=>{ const r=ultimaReu(p); return r && String(r.classe).startsWith("Perdido: "); }).length;
+    for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]]),[nPerd,"Perdido"]]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
     ps.forEach(p=>{
       const card = el("div","ia-caso");
       const t = el("div","topo");
@@ -2555,15 +2556,20 @@ function abrirReuniao(cir){
       if(ult) card.appendChild(el("div","meta",dataBR(ult.data)+" · "+(ult.por||"")+": "+String(ult.texto).slice(0,160)));
       const ln = el("div","reu-linha");
       const cs = el("select"); const c0=el("option",null,"Classificação…"); c0.value=""; cs.appendChild(c0);
-      REU_CLASSES.forEach(([c,d])=>{ const o=el("option",null,c); o.value=c; o.title=d; if(r && r.data===hojeR && r.classe===c) o.selected=true; cs.appendChild(o); });
-      const ac = el("input"); ac.type="text"; ac.placeholder="Ação combinada (ex.: Ana liga amanhã e indica clínica na Zona Norte)"; if(r && r.data===hojeR) ac.value=r.acao||"";
+      const gA = document.createElement("optgroup"); gA.label = "Seguir com o paciente";
+      REU_CLASSES.forEach(([c,d])=>{ const o=el("option",null,c); o.value=c; o.title=d; if(r && r.data===hojeR && r.classe===c) o.selected=true; gA.appendChild(o); });
+      const gP = document.createElement("optgroup"); gP.label = "Encerrar (vai para Perdido)";
+      MOTIVOS.forEach(mv=>{ const o=el("option",null,"Perdido: "+mv); o.value="Perdido: "+mv; if(r && r.data===hojeR && r.classe===o.value) o.selected=true; gP.appendChild(o); });
+      cs.append(gA, gP);
+      const ac = el("input"); ac.type="text"; ac.placeholder="Ação combinada (ex.: Ana liga amanhã e indica clínica na Zona Norte). Se for Perdido: detalhe, opcional"; if(r && r.data===hojeR) ac.value=r.acao||"";
       const dt = el("input"); dt.type="date"; dt.title="Cobrar em"; if(r && r.data===hojeR && r.cobrarEm) dt.value=r.cobrarEm;
       ln.append(cs, ac, dt);
       const bt = el("button","btn btn-sm btn-primary", r && r.data===hojeR ? "Atualizar" : "Salvar"); bt.style.alignSelf="flex-start"; bt.style.marginTop="6px";
       bt.addEventListener("click", async ()=>{
         const classe = cs.value, acao = ac.value.replace(/\s+/g," ").trim(), cobrar = dt.value;
         if(!classe){ cs.focus(); toast("Escolha a classificação."); return; }
-        if(!acao){ ac.focus(); toast("Escreva a ação combinada."); return; }
+        const perdido = classe.startsWith("Perdido: ");
+        if(!acao && !perdido){ ac.focus(); toast("Escreva a ação combinada."); return; }
         if(cobrar && cobrar < hojeR){ dt.focus(); toast("A data de cobrança não pode ser no passado."); return; }
         bt.disabled = true; bt.textContent = "Salvando…";
         let base = pacientes.get(p.id) || p;
@@ -2571,15 +2577,19 @@ function abrirReuniao(cir){
         const q = Object.assign({}, base);
         const agora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit"});
         const cirN = REU_CIR ? nomeCirurgiao(REU_CIR) : "cirurgião";
-        const texto = "Reunião semanal com "+cirN+": "+classe+" · "+acao;
+        const texto = "Reunião semanal com "+cirN+": "+classe+(acao?" · "+acao:"");
         let hist = (q.historico||[]).filter(hh=>!(hh.tipo==="reuniao" && hh.data===hojeR));   // salvar de novo no mesmo dia substitui
         q.historico = hist.concat([{ data:hojeR, hora:agora, tipo:"reuniao", por:FUNIL._nome||"", cobrarEm:cobrar||"",
           texto: texto+(cobrar?" · cobrar em "+dataBR(cobrar):"") }]).slice(-40);
         q.reuniao = { data:hojeR, classe, acao, cobrarEm:cobrar||"", por:FUNIL._nome||"", cirurgiao:REU_CIR||"" };
         q.ultimoFollow = { data:hojeR, hora:agora, por:FUNIL._nome||"", texto };
-        if(cobrar){ q.proximaAcao = (classe+": "+acao).slice(0,120); q.dataProximaAcao = cobrar; }
+        if(perdido){
+          q.etapa = "perdido"; q.motivoPerda = classe.slice(9) + (acao?" — "+acao:"");
+          q.proximaAcao = ""; q.dataProximaAcao = ""; q.reuniao.cobrarEm = "";
+          q.historico = q.historico.concat([{ data:hojeR, hora:agora, por:FUNIL._nome||"", texto:"Perdido · "+q.motivoPerda }]).slice(-40);
+        } else if(cobrar){ q.proximaAcao = (classe+": "+acao).slice(0,120); q.dataProximaAcao = cobrar; }
         await salvar(q);
-        toast(classe==="Esfriou" ? "Salvo. Se ele desistiu mesmo, mude a etapa para Perdido na ficha." : "Salvo na ficha"+(cobrar?" · cobrança em "+dataBR(cobrar):"")+".");
+        toast(perdido ? (q.nome||"Paciente")+" marcado como perdido ("+classe.slice(9)+")." : classe==="Esfriou" ? "Salvo. Se ele desistiu mesmo, escolha um motivo de “Perdido”." : "Salvo na ficha"+(cobrar?" · cobrança em "+dataBR(cobrar):"")+".");
         const rolagem = b.scrollTop; desenhar(); b.scrollTop = rolagem;
       });
       card.append(ln, bt);
@@ -2593,8 +2603,8 @@ function abrirReuniao(cir){
     const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR && p.reuniao && p.reuniao.data===hojeR);
     if(!ps.length){ toast("Nenhum paciente salvo hoje para esse cirurgião."); return; }
     let txt = "📋 Reunião semanal · "+(REU_CIR?nomeCirurgiao(REU_CIR):"Sem cirurgião")+" · "+dataBR(hojeR)+"\n";
-    REU_CLASSES.forEach(([c])=>{ const g = ps.filter(p=>p.reuniao.classe===c); if(!g.length) return;
-      txt += "\n*"+c+" ("+g.length+")*\n" + g.map(p=>"• "+(p.nome||"Sem nome")+": "+p.reuniao.acao+(p.reuniao.cobrarEm?" (cobrar "+dataBR(p.reuniao.cobrarEm)+")":"")).join("\n") + "\n"; });
+    [...REU_CLASSES.map(c=>c[0]), "Perdido"].forEach(c=>{ const g = ps.filter(p=>c==="Perdido" ? String(p.reuniao.classe).startsWith("Perdido: ") : p.reuniao.classe===c); if(!g.length) return;
+      txt += "\n*"+c+" ("+g.length+")*\n" + g.map(p=>"• "+(p.nome||"Sem nome")+": "+(c==="Perdido"?String(p.reuniao.classe).slice(9)+(p.reuniao.acao?" — ":""):"")+p.reuniao.acao+(p.reuniao.cobrarEm?" (cobrar "+dataBR(p.reuniao.cobrarEm)+")":"")).join("\n") + "\n"; });
     navigator.clipboard?.writeText(txt).then(()=>toast("Resumo copiado — cole no WhatsApp."), ()=>toast("Não consegui copiar."));
   });
   desenhar();
