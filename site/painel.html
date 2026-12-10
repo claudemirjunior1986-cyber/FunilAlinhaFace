@@ -360,6 +360,10 @@
   .ia-ch{font-size:11px;font-weight:700;border-radius:99px;padding:2px 8px;text-transform:uppercase;letter-spacing:.04em}
   .ia-ch.alta{background:#dcfce7;color:#166534}.ia-ch.media{background:#fef3c7;color:#92400e}.ia-ch.baixa{background:#fee2e2;color:#991b1b}
   .ia-visao{white-space:pre-wrap;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:14px;line-height:1.5}
+  .reu-linha{display:grid;grid-template-columns:150px 1fr 150px;gap:6px;align-items:center;margin-top:4px}
+  .reu-linha input,.reu-linha select{width:100%}
+  .reu-cl{font-size:11.5px;padding:1px 8px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line)}
+  @media (max-width:700px){.reu-linha{grid-template-columns:1fr}}
   .mini-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
   .mini-stats div{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
   .mini-stats b{display:block;font-family:var(--font-display);font-size:20px;font-variant-numeric:tabular-nums}
@@ -576,6 +580,7 @@
     <button class="btn" id="btnOrient" title="Orientações pré-operatórias para enviar ao paciente">Orientações</button>
     <button class="btn" id="btnComercial" title="Casos com potencial de cirurgia: exames, propostas, convênio">Comercial</button>
     <button class="btn" id="btnAnaliseIA" title="A IA avalia os casos com potencial de cirurgia e diz onde agir">🤖 Análise da IA</button>
+    <button class="btn" id="btnReuniao" title="Reunião semanal da Ana com cada cirurgião: classificar os pacientes já consultados e combinar a próxima ação">📋 Reunião semanal</button>
     <button class="btn" id="btnBiaAprende" title="Erros da Bia encontrados nas conversas e as correções prontas para ela melhorar">🧠 Aprendizados da Bia</button>
     <button class="btn" id="btnImport">Importar</button>
     <button class="btn" id="btnExport">Exportar CSV</button>
@@ -828,6 +833,7 @@ async function conectar(){
   $("#btnSair").addEventListener("click", FUNIL.sair);
   $("#btnComercial").addEventListener("click", ()=>window.open("comercial.html","_blank"));
   $("#btnAnaliseIA").addEventListener("click", abrirAnaliseIA);
+  $("#btnReuniao").addEventListener("click", ()=>abrirReuniao());
   $("#btnBiaAprende").addEventListener("click", abrirAprendizadosBia);
   // painel aberto o dia todo: quando sai versão nova do site, recarrega sozinho (só se nenhuma ficha ou janela estiver aberta)
   (async()=>{
@@ -2481,6 +2487,117 @@ async function abrirAnaliseIA(){
     }catch(e){ toast("Não deu certo: " + e.message); }
     gerar.disabled = false; gerar.textContent = t0;
   });
+}
+
+// ---------- 📋 Reunião semanal com os cirurgiões (10/12/2026) ----------
+// A Ana passa com cada cirurgião os pacientes já consultados e ainda sem cirurgia. Cada paciente sai com
+// classificação, ação combinada e data de cobrança; isso vira um follow-up na ficha (a régua do exame respeita o "cobrar em").
+const REU_ETAPAS = ["compareceu","exames_sol","exames_ok","retorno","proposta"];
+const REU_CLASSES = [
+  ["Quente","Cirurgião sentiu vontade de operar, dor forte, perguntou data/valor: prioridade, ligar e acelerar"],
+  ["Ajudar","Quer seguir, mas tem barreira (valor, plano, onde fazer): resolver a barreira"],
+  ["Ficar em cima","Indeciso, some e volta: contato humano semanal"],
+  ["Aguardando","Já tem data (exame, retorno) ou disse quando volta: só cobrar na data"],
+  ["Esfriou","Desistiu ou sem resposta há 45+ dias: marcar perdido com o motivo"]];
+let REU_CIR = null;   // null = nenhum escolhido; "" = fichas sem cirurgião
+function abrirReuniao(cir){
+  fecharOverlays();
+  if(cir!=null) REU_CIR = cir;
+  const scrim = el("div","scrim"); scrim.addEventListener("click",fecharOverlays);
+  const m = el("div","modal"); m.style.width="min(900px,96vw)"; m.setAttribute("role","dialog"); m.setAttribute("aria-label","Reunião semanal");
+  const h = el("header"); h.append(el("h2",null,"📋 Reunião semanal com o cirurgião"));
+  const x = el("button","btn btn-ghost btn-sm","Fechar"); x.addEventListener("click",fecharOverlays); h.appendChild(x); m.appendChild(h);
+  const b = el("div","body"); m.appendChild(b);
+  const f = el("footer");
+  const copiar = el("button","btn","Copiar resumo da reunião");
+  f.appendChild(copiar); m.appendChild(f);
+  document.body.append(scrim,m);
+
+  const todos = [...pacientes.values()].filter(p=>REU_ETAPAS.includes(p.etapa));
+  const cirs = [...new Set(todos.map(p=>p.cirurgiao||""))];
+  const sel = el("select"); sel.style.maxWidth="320px";
+  const o0 = el("option",null,"Escolha o cirurgião…"); o0.value="__"; sel.appendChild(o0);
+  cirs.sort((a,b)=>(a?nomeCirurgiao(a):"~").localeCompare(b?nomeCirurgiao(b):"~")).forEach(c=>{
+    const n = todos.filter(p=>(p.cirurgiao||"")===c).length;
+    const o = el("option",null,(c?nomeCirurgiao(c):"Sem cirurgião na ficha")+" · "+n); o.value=c; if(c===REU_CIR) o.selected=true; sel.appendChild(o); });
+  const rot = document.createElement("details"); rot.className="leads-bia";
+  const rs = document.createElement("summary"); rs.textContent="Roteiro (20 a 30 min)"; rot.appendChild(rs);
+  rot.appendChild(el("div","hint","1) Pendências da semana passada · 2) Paciente a paciente: “Qual foi sua sensação na consulta? Ele quer operar? O que falta: exame, laudo, retorno, orçamento, autorização? Qual a maior preocupação dele? O que podemos fazer para ajudar?” · 3) O que depende do cirurgião (laudos, retornos, guias) · 4) Ler em voz alta as ações combinadas."));
+  const leg = el("div","hint", REU_CLASSES.map(c=>c[0]+": "+c[1]).join(" · "));
+  rot.appendChild(leg);
+  const stats = el("div","mini-stats");
+  const lista = el("div"); lista.style.cssText="display:flex;flex-direction:column;gap:8px;margin-top:8px";
+  b.append(sel, rot, stats, lista);
+  sel.addEventListener("change",()=>{ REU_CIR = sel.value==="__" ? null : sel.value; desenhar(); });
+
+  const ordem = {exames_ok:0,retorno:1,proposta:2,compareceu:3,exames_sol:4};
+  const ultimaReu = p => p.reuniao && p.reuniao.data ? p.reuniao : null;
+  function desenhar(){
+    lista.innerHTML=""; stats.innerHTML="";
+    if(sel.value==="__"){ lista.appendChild(el("div","hint","Escolha o cirurgião para ver os pacientes dele.")); return; }
+    const ps = todos.filter(p=>(p.cirurgiao||"")===REU_CIR)
+      .sort((a,b)=>(ordem[a.etapa]??9)-(ordem[b.etapa]??9) || String(a.dataConsulta||"").localeCompare(String(b.dataConsulta||"")));
+    const hojeR = hoje();
+    const feitos = ps.filter(p=>ultimaReu(p) && ultimaReu(p).data===hojeR).length;
+    const cont = {}; ps.forEach(p=>{ const r=ultimaReu(p); if(r) cont[r.classe]=(cont[r.classe]||0)+1; });
+    for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]])]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
+    ps.forEach(p=>{
+      const card = el("div","ia-caso");
+      const t = el("div","topo");
+      const nm = el("a",null,p.nome||"Sem nome"); nm.title="Abrir a ficha"; nm.addEventListener("click",()=>{ fecharOverlays(); abrirDrawer(p.id); });
+      const nb = el("b"); nb.appendChild(nm); t.appendChild(nb);
+      const r = ultimaReu(p);
+      if(r) t.appendChild(el("span","reu-cl",r.classe+" · "+dataBR(r.data)));
+      card.appendChild(t);
+      card.appendChild(el("div","meta",[(STAGE_BY_KEY[p.etapa]||{}).l||p.etapa, p.dataConsulta?"consulta "+dataBR(p.dataConsulta):"", p.dataProximaAcao?"cobrar "+dataBR(p.dataProximaAcao):""].filter(Boolean).join(" · ")));
+      const ult = (p.historico||[]).filter(hh=>hh.texto).slice(-1)[0];
+      if(p.proximaAcao) card.appendChild(el("div",null,"Próxima ação: "+p.proximaAcao));
+      if(ult) card.appendChild(el("div","meta",dataBR(ult.data)+" · "+(ult.por||"")+": "+String(ult.texto).slice(0,160)));
+      const ln = el("div","reu-linha");
+      const cs = el("select"); const c0=el("option",null,"Classificação…"); c0.value=""; cs.appendChild(c0);
+      REU_CLASSES.forEach(([c,d])=>{ const o=el("option",null,c); o.value=c; o.title=d; if(r && r.data===hojeR && r.classe===c) o.selected=true; cs.appendChild(o); });
+      const ac = el("input"); ac.type="text"; ac.placeholder="Ação combinada (ex.: Ana liga amanhã e indica clínica na Zona Norte)"; if(r && r.data===hojeR) ac.value=r.acao||"";
+      const dt = el("input"); dt.type="date"; dt.title="Cobrar em"; if(r && r.data===hojeR && r.cobrarEm) dt.value=r.cobrarEm;
+      ln.append(cs, ac, dt);
+      const bt = el("button","btn btn-sm btn-primary", r && r.data===hojeR ? "Atualizar" : "Salvar"); bt.style.alignSelf="flex-start"; bt.style.marginTop="6px";
+      bt.addEventListener("click", async ()=>{
+        const classe = cs.value, acao = ac.value.replace(/\s+/g," ").trim(), cobrar = dt.value;
+        if(!classe){ cs.focus(); toast("Escolha a classificação."); return; }
+        if(!acao){ ac.focus(); toast("Escreva a ação combinada."); return; }
+        if(cobrar && cobrar < hojeR){ dt.focus(); toast("A data de cobrança não pode ser no passado."); return; }
+        bt.disabled = true; bt.textContent = "Salvando…";
+        let base = pacientes.get(p.id) || p;
+        if(FUNIL.sb){ try{ const fr = await FUNIL.sb.from("funil_pacientes").select("dados").eq("id", p.id).maybeSingle(); if(fr.data && fr.data.dados) base = Object.assign({id:p.id}, fr.data.dados); }catch(e){} }
+        const q = Object.assign({}, base);
+        const agora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit"});
+        const cirN = REU_CIR ? nomeCirurgiao(REU_CIR) : "cirurgião";
+        const texto = "Reunião semanal com "+cirN+": "+classe+" · "+acao;
+        let hist = (q.historico||[]).filter(hh=>!(hh.tipo==="reuniao" && hh.data===hojeR));   // salvar de novo no mesmo dia substitui
+        q.historico = hist.concat([{ data:hojeR, hora:agora, tipo:"reuniao", por:FUNIL._nome||"", cobrarEm:cobrar||"",
+          texto: texto+(cobrar?" · cobrar em "+dataBR(cobrar):"") }]).slice(-40);
+        q.reuniao = { data:hojeR, classe, acao, cobrarEm:cobrar||"", por:FUNIL._nome||"", cirurgiao:REU_CIR||"" };
+        q.ultimoFollow = { data:hojeR, hora:agora, por:FUNIL._nome||"", texto };
+        if(cobrar){ q.proximaAcao = (classe+": "+acao).slice(0,120); q.dataProximaAcao = cobrar; }
+        await salvar(q);
+        toast(classe==="Esfriou" ? "Salvo. Se ele desistiu mesmo, mude a etapa para Perdido na ficha." : "Salvo na ficha"+(cobrar?" · cobrança em "+dataBR(cobrar):"")+".");
+        const rolagem = b.scrollTop; desenhar(); b.scrollTop = rolagem;
+      });
+      card.append(ln, bt);
+      lista.appendChild(card);
+    });
+    if(!ps.length) lista.appendChild(el("div","hint","Nenhum paciente consultado em aberto com esse cirurgião."));
+  }
+  copiar.addEventListener("click", ()=>{
+    if(sel.value==="__"){ toast("Escolha o cirurgião primeiro."); return; }
+    const hojeR = hoje();
+    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR && p.reuniao && p.reuniao.data===hojeR);
+    if(!ps.length){ toast("Nenhum paciente salvo hoje para esse cirurgião."); return; }
+    let txt = "📋 Reunião semanal · "+(REU_CIR?nomeCirurgiao(REU_CIR):"Sem cirurgião")+" · "+dataBR(hojeR)+"\n";
+    REU_CLASSES.forEach(([c])=>{ const g = ps.filter(p=>p.reuniao.classe===c); if(!g.length) return;
+      txt += "\n*"+c+" ("+g.length+")*\n" + g.map(p=>"• "+(p.nome||"Sem nome")+": "+p.reuniao.acao+(p.reuniao.cobrarEm?" (cobrar "+dataBR(p.reuniao.cobrarEm)+")":"")).join("\n") + "\n"; });
+    navigator.clipboard?.writeText(txt).then(()=>toast("Resumo copiado — cole no WhatsApp."), ()=>toast("Não consegui copiar."));
+  });
+  desenhar();
 }
 
 // ---------- 🧠 Aprendizados da Bia (03/12/2026): erros encontrados todo dia nas conversas e as correções prontas ----------
