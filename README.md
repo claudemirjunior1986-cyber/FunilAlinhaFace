@@ -40,8 +40,7 @@ Os arquivos numerados (`002_…` a `013_…`) são acréscimos; rode cada um uma
 - **📨 Enviar caso para a Camila** chama a função `supabase/functions/camila`, que cria o caso no Tá Autorizado
   (projeto `skmcnsyijmakuaguhtdy`), na conta "Alinha Face" (alinhaface@gmail.com): dados da ficha, texto clínico em "Observações", dados pessoais e histórico em
   "Notas internas" e os documentos. Depois, o mesmo botão manda só os documentos novos.
-- O andamento (recebido, protocolado, autorizado, pendência…) volta para `dados.ta` de hora em hora
-  (agendador `camila-status`, 072) e a etapa do funil anda sozinha, só para frente.
+- O andamento (recebido, protocolado, autorizado, pendência…) volta para `dados.ta` quando o painel abre (e de hora em hora com ele aberto) e a etapa do funil anda sozinha, só para frente.
 - Segredo necessário na função: `TA_SERVICE_KEY` (chave service_role do Tá Autorizado).
 
 ## Agendas

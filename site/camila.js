@@ -66,7 +66,7 @@ function cmDesenhar(fs, p){
     if(t.pendencia && st !== "autorizado"){
       const pd = el("div", null, "⚠ Pendência: " + t.pendencia); pd.style.cssText = "margin-top:6px;color:#C0392B;font-weight:600;white-space:pre-wrap"; box.appendChild(pd);
     }
-    if(t.atualizadoEm) box.appendChild(el("div","hint","Atualizado em " + new Date(t.atualizadoEm).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) + " · o andamento vem sozinho do Tá Autorizado, de hora em hora."));
+    if(t.atualizadoEm) box.appendChild(el("div","hint","Atualizado em " + new Date(t.atualizadoEm).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) + " · o andamento vem sozinho do Tá Autorizado quando o painel abre."));
     const bAt = el("button","btn btn-sm btn-ghost","↻ Atualizar agora"); bAt.type = "button"; bAt.style.marginTop = "6px";
     bAt.addEventListener("click", async ()=>{
       bAt.disabled = true; bAt.textContent = "Atualizando…";
@@ -266,3 +266,20 @@ async function cmEscolherWhats(fs, p, botao){
   pe.append(bC, bG); md.appendChild(pe);
   document.body.append(scr, md);
 }
+
+// ao abrir o painel (admin), traz o andamento dos casos que estão com a Camila
+(function cmSincronizarAoAbrir(){
+  let tent = 0;
+  const ir = async () => {
+    if(typeof FUNIL === "undefined" || !FUNIL.sb || typeof pacientes === "undefined" || !pacientes.size){ if(tent++ < 30) setTimeout(ir, 2000); return; }
+    if(!cmPodeUsar()) return;
+    const comCaso = [...pacientes.values()].filter(p=>p.ta && p.ta.casoId);
+    if(!comCaso.length) return;
+    try{
+      const r = await cmChamar({ acao:"status" });
+      if(r && r.mudaram) for(const p of comCaso) await cmRecarregar(p.id);
+    }catch(e){ console.warn("camila status", e); }
+  };
+  setTimeout(ir, 4000);
+  setInterval(()=>{ tent = 0; ir(); }, 60*60*1000);
+})();

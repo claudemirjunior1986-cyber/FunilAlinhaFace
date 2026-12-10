@@ -17,11 +17,6 @@ drop policy if exists casos_admin_apagar on storage.objects;
 create policy casos_admin_apagar on storage.objects for delete to authenticated
   using (bucket_id = 'casos' and public.eh_admin());
 
--- andamento da autorização de volta para o funil: de hora em hora, das 7h às 21h (SP), todos os dias
+-- o andamento da autorização volta para o funil quando o painel abre (função "camila", ação "status")
+-- e no botão "Atualizar agora" da ficha. A função exige login (Verify JWT ligado), por isso não há agendador.
 select cron.unschedule('camila-status') where exists (select 1 from cron.job where jobname = 'camila-status');
-select cron.schedule('camila-status', '5 10-23,0 * * *', $$
-  select net.http_post(
-    url := 'https://odamgyzklsndepklmicl.supabase.co/functions/v1/camila',
-    headers := '{"Content-Type":"application/json"}'::jsonb,
-    body := '{"acao":"status"}'::jsonb, timeout_milliseconds := 60000)
-$$);
