@@ -2542,7 +2542,12 @@ function abrirReuniao(cir){
     const cont = {}; ps.forEach(p=>{ const r=ultimaReu(p); if(r) cont[r.classe]=(cont[r.classe]||0)+1; });
     const nPerd = ps.filter(p=>{ const r=ultimaReu(p); return r && String(r.classe).startsWith("Perdido: "); }).length;
     for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]]),[nPerd,"Perdido"]]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
-    ps.filter(p=>(pacientes.get(p.id)||p).etapa!=="perdido").forEach(p=>{   // quem foi para Perdido sai da lista na hora (conta no resumo)
+    // quem já foi revisado hoje (salvou classificação/ação, inclusive Perdido) sai da lista e vai para "Revisados hoje"
+    const revisado = p=>{ const r = ultimaReu(p); return !!(r && r.data===hojeR); };
+    const pend = ps.filter(p=>!revisado(p) && p.etapa!=="perdido"), feitosL = ps.filter(revisado);
+    const det = document.createElement("details"); det.className="leads-bia";
+    const sm = document.createElement("summary"); sm.textContent = "Revisados hoje · "+feitosL.length; det.appendChild(sm);
+    [...pend.map(p=>[p,lista]), ...feitosL.map(p=>[p,det])].forEach(([p,alvo])=>{
       const card = el("div","ia-caso");
       const t = el("div","topo");
       const nm = el("a",null,p.nome||"Sem nome"); nm.title="Abrir a ficha"; nm.addEventListener("click",()=>{ fecharOverlays(); abrirDrawer(p.id); });
@@ -2593,9 +2598,10 @@ function abrirReuniao(cir){
         const rolagem = b.scrollTop; desenhar(); b.scrollTop = rolagem;
       });
       card.append(ln, bt);
-      lista.appendChild(card);
+      alvo.appendChild(card);
     });
-    if(!ps.length) lista.appendChild(el("div","hint","Nenhum paciente consultado em aberto com esse cirurgião."));
+    if(!pend.length) lista.appendChild(el("div","hint", ps.length ? "Todos os pacientes deste cirurgião já foram revisados hoje. 👏" : "Nenhum paciente consultado em aberto com esse cirurgião."));
+    if(feitosL.length) lista.appendChild(det);
   }
   copiar.addEventListener("click", ()=>{
     if(sel.value==="__"){ toast("Escolha o cirurgião primeiro."); return; }
