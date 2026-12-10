@@ -2535,14 +2535,14 @@ function abrirReuniao(cir){
   function desenhar(){
     lista.innerHTML=""; stats.innerHTML="";
     if(sel.value==="__"){ lista.appendChild(el("div","hint","Escolha o cirurgião para ver os pacientes dele.")); return; }
-    const ps = todos.filter(p=>(p.cirurgiao||"")===REU_CIR)
+    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR)
       .sort((a,b)=>(ordem[a.etapa]??9)-(ordem[b.etapa]??9) || String(a.dataConsulta||"").localeCompare(String(b.dataConsulta||"")));
     const hojeR = hoje();
     const feitos = ps.filter(p=>ultimaReu(p) && ultimaReu(p).data===hojeR).length;
     const cont = {}; ps.forEach(p=>{ const r=ultimaReu(p); if(r) cont[r.classe]=(cont[r.classe]||0)+1; });
     const nPerd = ps.filter(p=>{ const r=ultimaReu(p); return r && String(r.classe).startsWith("Perdido: "); }).length;
     for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]]),[nPerd,"Perdido"]]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
-    ps.forEach(p=>{
+    ps.filter(p=>(pacientes.get(p.id)||p).etapa!=="perdido").forEach(p=>{   // quem foi para Perdido sai da lista na hora (conta no resumo)
       const card = el("div","ia-caso");
       const t = el("div","topo");
       const nm = el("a",null,p.nome||"Sem nome"); nm.title="Abrir a ficha"; nm.addEventListener("click",()=>{ fecharOverlays(); abrirDrawer(p.id); });
