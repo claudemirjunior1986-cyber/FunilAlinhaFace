@@ -33,6 +33,17 @@ Os arquivos numerados (`002_…` a `013_…`) são acréscimos; rode cada um uma
 `013_agendas_medicos.sql` cria as agendas do Dr. Afonso e do Dr. Victor dentro do funil
 (grade semanal, folgas, horários livres e marcação com trava contra horário duplicado).
 
+## Casos para a Camila (portal Tá Autorizado)
+
+- Na ficha (só admin), a seção **📁 Documentos do caso · Camila** junta os documentos do paciente (anexados ou escolhidos
+  da conversa do WhatsApp) no bucket privado `casos` e lista em `dados.docsCaso`.
+- **📨 Enviar caso para a Camila** chama a função `supabase/functions/camila`, que cria o caso no Tá Autorizado
+  (projeto `skmcnsyijmakuaguhtdy`): dados da ficha, texto clínico em "Observações", dados pessoais e histórico em
+  "Notas internas" e os documentos. Depois, o mesmo botão manda só os documentos novos.
+- O andamento (recebido, protocolado, autorizado, pendência…) volta para `dados.ta` de hora em hora
+  (agendador `camila-status`, 072) e a etapa do funil anda sozinha, só para frente.
+- Segredo necessário na função: `TA_SERVICE_KEY` (chave service_role do Tá Autorizado).
+
 ## Agendas
 
 - **Dr. Gustavo** — Google Agenda (gu.martins00@gmail.com), ligado direto à Bia no GPT Maker.

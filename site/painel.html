@@ -660,6 +660,7 @@
 <script src="recados.js"></script>
 <script src="agenda.js"></script>
 <script src="tele.js"></script>
+<script src="camila.js"></script>
 <script>
 /* ============ modelo ============ */
 const STAGES = [
@@ -1128,6 +1129,7 @@ function cartaoCir(p, g){
   const conv = p.convenio==="Sim" ? (p.nomeConvenio||"Convênio") : (p.convenio==="Não" ? "Particular" : "");
   c.appendChild(el("div","meta",[p.tratamento && p.tratamento!=="A definir" ? p.tratamento : "", conv, nomeCir(p), p.opme ? "OPME "+brl(p.opme) : "", p.empresaOpme && !outraEmpresa(p) ? "Material: "+p.empresaOpme : ""].filter(Boolean).join(" · ")));
   if(outraEmpresa(p)) c.appendChild(el("div","outra-emp","⚠ "+textoOutra(p)));
+  if(p.ta && p.ta.casoId && typeof CM_ROT !== "undefined"){ const tt = el("div","dias","📨 Camila"+(p.ta.numero?" nº "+p.ta.numero:"")+": "+(CM_ROT[p.ta.status]||p.ta.status||"recebido")+(p.ta.pendencia && p.ta.status==="pendencia"?" — "+p.ta.pendencia:"")); if(["pendencia","negado"].includes(p.ta.status)) tt.classList.add("late"); c.appendChild(tt); }
   const ac = el("div","acts");
   if(g==="aut"){
     if(p.etapa==="docs_conv"){
@@ -3366,6 +3368,7 @@ function abrirDrawer(id, pre){
     fsD.appendChild(bd);
     b.appendChild(fsD);
   }
+  if(id && typeof cmSecaoFicha === "function") b.appendChild(cmSecaoFicha(p));
   if(id) b.appendChild(rcSecaoFicha(p));
 
   const fs6 = el("fieldset"); fs6.append(el("div","legend","Hist\u00f3rico de contatos"));
