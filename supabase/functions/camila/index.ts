@@ -124,13 +124,12 @@ async function nomeCirurgiao(email: string) {
   const j = r.ok ? await r.json() : [];
   return j[0]?.nome || email;
 }
-// o cirurgião tem login no Tá Autorizado? (procura pelo primeiro nome depois do "Dr./Dra.")
-async function cirurgiaoNoTA(nome: string) {
-  const chave = norm(nome).replace(/^(dr|dra)\.?\s+/, "").split(/\s+/)[0];
-  if (!chave || chave.length < 3) return null;
-  const j = await ok(await ta("perfis?select=id,nome&papel=eq.cirurgiao"), "Tá Autorizado (perfis)");
-  const achados = (j || []).filter((p: any) => norm(p.nome).replace(/^(dr|dra)\.?\s+/, "").split(/\s+/)[0] === chave);
-  return achados.length === 1 ? achados[0].id : null;
+// os casos da Alinha Face entram na conta "Alinha Face" do Tá Autorizado (alinhaface@gmail.com);
+// o nome do cirurgião vai no histórico e nas notas internas do caso
+const TA_CONTA_ALINHA = "alinhaface@gmail.com";
+async function contaAlinhaNoTA() {
+  const j = await ok(await ta("perfis?select=id&email=eq." + encodeURIComponent(TA_CONTA_ALINHA)), "Tá Autorizado (perfis)");
+  return j?.[0]?.id || null;
 }
 
 function textoClinico(d: any, cir: string) {
@@ -212,7 +211,8 @@ async function enviar(pid: string, eu: { email: string; nome: string }, obs: str
     paciente_telefone: d.telefone || null,
     tipo: TIPO[d.tratamento] || "Cirurgias diversas",
     procedimento: PROC[d.tratamento] || null,
-    cirurgiao_id: await cirurgiaoNoTA(cir),
+    cirurgiao_id: await contaAlinhaNoTA(),
+    criado_por: await contaAlinhaNoTA(),
     hospital: d.hospital || null,
     convenio: d.convenio === "Sim" ? (d.nomeConvenio || "Convênio") : d.convenio === "Não" ? "Particular" : null,
     fornecedor: FORN[d.empresaOpme] || null,

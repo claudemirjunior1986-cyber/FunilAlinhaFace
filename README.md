@@ -38,7 +38,7 @@ Os arquivos numerados (`002_…` a `013_…`) são acréscimos; rode cada um uma
 - Na ficha (só admin), a seção **📁 Documentos do caso · Camila** junta os documentos do paciente (anexados ou escolhidos
   da conversa do WhatsApp) no bucket privado `casos` e lista em `dados.docsCaso`.
 - **📨 Enviar caso para a Camila** chama a função `supabase/functions/camila`, que cria o caso no Tá Autorizado
-  (projeto `skmcnsyijmakuaguhtdy`): dados da ficha, texto clínico em "Observações", dados pessoais e histórico em
+  (projeto `skmcnsyijmakuaguhtdy`), na conta "Alinha Face" (alinhaface@gmail.com): dados da ficha, texto clínico em "Observações", dados pessoais e histórico em
   "Notas internas" e os documentos. Depois, o mesmo botão manda só os documentos novos.
 - O andamento (recebido, protocolado, autorizado, pendência…) volta para `dados.ta` de hora em hora
   (agendador `camila-status`, 072) e a etapa do funil anda sozinha, só para frente.
