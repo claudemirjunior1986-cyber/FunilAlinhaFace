@@ -2151,7 +2151,12 @@ function painelPresencial(){
   const sec = el("section","panel pres-cob");
   const h = el("div","panel-head"); h.append(el("h3",null,"Presencial · cobrar o cirurgião"), el("span","n",String(l.length))); sec.appendChild(h);
   sec.appendChild(el("div","hint","A Bia passou estes pacientes ao cirurgião para a secretária marcar a consulta presencial. Cobre o Dr. até a consulta ter data. Quando a secretária marcar, clique em “Já tem data”, coloque o dia e o horário na ficha e salve: o paciente sai desta lista."));
-  for(const p of l){
+  // separado por cirurgião (Dr. Gustavo dividido em SP e RS; RS por último)
+  const grpP = {}; l.forEach(p=>{ const k = drReg(p); (grpP[k]=grpP[k]||[]).push(p); });
+  const ordG = Object.keys(grpP).sort((a,b)=>(a==="Dr. Gustavo RS")-(b==="Dr. Gustavo RS") || a.localeCompare(b));
+  for(const g of ordG){
+    const sub = el("div","kpi-sep", g+(g==="Dr. Gustavo RS"?" (parceria)":"")+" · "+grpP[g].length); sub.style.margin = "12px 2px 4px"; sec.appendChild(sub);
+  for(const p of grpP[g]){
     const d = diasDesde(p.presencialEncaminhado) || 0;
     const row = el("div","task"+(d>=2?" late":" warn")); row.appendChild(el("span","sev"));
     const mid = el("div"); const t1 = el("div","t1");
@@ -2169,6 +2174,7 @@ function painelPresencial(){
       ops.appendChild(a); }
     const bD = el("button","btn btn-sm btn-primary","Já tem data"); bD.type="button"; bD.addEventListener("click",()=>abrirDrawer(p.id));
     ops.appendChild(bD); row.appendChild(ops); sec.appendChild(row);
+  }
   }
   return sec;
 }
