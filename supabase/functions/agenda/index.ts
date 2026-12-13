@@ -93,7 +93,7 @@ const MEDICOS: Record<string, { nome: string; email: string; unidades: string }>
   victor: { nome: "Dr. Victor", email: "admvictorssa@gmail.com", unidades: "Salvador" },
   afonso: { nome: "Dr. Afonso", email: "dr.aptrindadefilho@gmail.com", unidades: "Mooca" },
   gustavo: { nome: "Dr. Gustavo", email: "gu.martins00@gmail.com", unidades: "Porto Alegre" },
-  bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "bucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
+  bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "clinicabucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
 };
 // SP presencial (13/12/2026): Mooca (Dr. Afonso) ou Vila Mariana/Vila Clementino (Equipe Clínica Bucomaxilofacial; a Roberta escolhe o cirurgião e marca)
 const VILA_MARIANA = "SP · Vila Mariana (R. Botucatu, 591, cj 122 – Vila Clementino)";
