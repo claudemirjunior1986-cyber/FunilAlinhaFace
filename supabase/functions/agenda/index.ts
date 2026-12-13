@@ -675,8 +675,10 @@ Deno.serve(async (req) => {
       const est2 = (await ufInteligente(cidade, p.telefone || "")).uf || uf(p.estado || "");
       const tudo = pac.join(" ");
       const pref = respostaA(ms, /dias|per[ií]odo|hor[áa]rio/i);
-      const vm = ehVilaMariana(tudo), mo = /mooca/i.test(tudo);
-      const chave = medicoPresencial(est2, vm && !mo ? "Vila Mariana" : mo ? "Mooca" : "", pref);
+      // SP (13/12/2026): Bradesco → Vila Mariana; qualquer outro plano → Mooca
+      const brad = /bradesco/i.test(tudo);
+      const vm = brad || (ehVilaMariana(tudo) && !/mooca/i.test(tudo)), mo = !vm;
+      const chave = medicoPresencial(est2, vm ? "Vila Mariana" : "Mooca", pref);
       const local = chave === "bucomaxilo" ? VILA_MARIANA : mo ? "Mooca" : "";
       if (!chave) return json({ ok: false, motivo: "sem_estado", cidade });
       const med = MEDICOS[chave];
@@ -693,10 +695,14 @@ Deno.serve(async (req) => {
     }
     if (acao === "presencial") {
       const pref0 = p.preferencia || p.preferencia_horario || "";
-      const chave = medicoPresencial(est, p.local || p.unidade || "", pref0);
+      // SP (13/12/2026): plano Bradesco → Vila Mariana; outro plano informado → Mooca; sem plano → o local que a Bia mandou
+      const txtPlano = [p.plano, p.convenio, p.plano_saude, p.observacao, p.resumo].filter(Boolean).join(" ");
+      const planoInf = String(p.plano || p.convenio || p.plano_saude || "").trim();
+      const localSP = /bradesco/i.test(txtPlano) ? "Vila Mariana" : planoInf ? "Mooca" : (p.local || p.unidade || "");
+      const chave = medicoPresencial(est, est === "SP" ? localSP : (p.local || p.unidade || ""), pref0);
       const local0 = p.local || p.unidade || "";
       const equipe = chave === "bucomaxilo";
-      const local = equipe ? VILA_MARIANA : local0;
+      const local = equipe ? VILA_MARIANA : (est === "SP" ? "SP · Mooca (Av. Paes de Barros, 3399)" : local0);
       if (!chave) return json({ ok: false, instrucao: rota(est, "Presencial").instrucao });
       const med = MEDICOS[chave];
       const tel = p.telefone || p.contact_phone || p.phone || "";
