@@ -2538,7 +2538,7 @@ function abrirReuniao(cir){
     lista.innerHTML=""; stats.innerHTML="";
     if(sel.value==="__"){ lista.appendChild(el("div","hint","Escolha o cirurgião para ver os pacientes dele.")); return; }
     const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR)
-      .sort((a,b)=>(ordem[a.etapa]??9)-(ordem[b.etapa]??9) || String(a.dataConsulta||"").localeCompare(String(b.dataConsulta||"")));
+      .sort((a,b)=>(ehSul(a)-ehSul(b)) || (ordem[a.etapa]??9)-(ordem[b.etapa]??9) || String(a.dataConsulta||"").localeCompare(String(b.dataConsulta||"")));
     const hojeR = hoje();
     const feitos = ps.filter(p=>ultimaReu(p) && ultimaReu(p).data===hojeR).length;
     const cont = {}; ps.forEach(p=>{ const r=ultimaReu(p); if(r) cont[r.classe]=(cont[r.classe]||0)+1; });
@@ -2557,7 +2557,7 @@ function abrirReuniao(cir){
       const r = ultimaReu(p);
       if(r) t.appendChild(el("span","reu-cl",r.classe+" · "+dataBR(r.data)));
       card.appendChild(t);
-      card.appendChild(el("div","meta",[(STAGE_BY_KEY[p.etapa]||{}).l||p.etapa, p.dataConsulta?"consulta "+dataBR(p.dataConsulta):"", p.dataProximaAcao?"cobrar "+dataBR(p.dataProximaAcao):""].filter(Boolean).join(" · ")));
+      card.appendChild(el("div","meta",[ehSul(p)?"Sul · parceria":"", (STAGE_BY_KEY[p.etapa]||{}).l||p.etapa, p.dataConsulta?"consulta "+dataBR(p.dataConsulta):"", p.dataProximaAcao?"cobrar "+dataBR(p.dataProximaAcao):""].filter(Boolean).join(" · ")));
       const ult = (p.historico||[]).filter(hh=>hh.texto).slice(-1)[0];
       if(p.proximaAcao) card.appendChild(el("div",null,"Próxima ação: "+p.proximaAcao));
       if(ult) card.appendChild(el("div","meta",dataBR(ult.data)+" · "+(ult.por||"")+": "+String(ult.texto).slice(0,160)));
@@ -2771,6 +2771,24 @@ function copiarListaMedico(k){
 let relPer = "7", relIni = "", relFim = "";
 try{ relPer = localStorage.getItem("funil_relper") || "7"; }catch(e){}
 
+// Sul (RS/SC/PR) = casos de parceria do Dr. Gustavo, que não dão retorno: ficam separados nos relatórios (13/12/2026)
+const SUL_CID = /\/\s*(RS|SC|PR)\b|[-,–]\s*(RS|SC|PR)\s*$|\b(RS|SC|PR)\s*$|porto alegre|canoas|gravata[ií]|viam[aã]o|esteio|sapucaia|cachoeirinha|novo hamburgo|s[aã]o leopoldo|caxias do sul|alvorada|gua[ií]ba|santa maria|pelotas|florian[oó]polis|joinville|blumenau|curitiba|londrina|maring[aá]/i;
+const CIR_SUL_NAO = ["admvictorssa@gmail.com","dr.aptrindadefilho@gmail.com"];
+function ehSul(p){
+  if(!p) return false;
+  if(p.cirurgiao && CIR_SUL_NAO.includes(p.cirurgiao)) return false;
+  const loc = String(p.local||""); if(/porto alegre/i.test(loc)) return true;
+  const cid = String(p.cidade||"").trim();
+  if(cid && SUL_CID.test(cid)) return true;
+  if(cid && /s[aã]o paulo|salvador|campinas|guarulhos/i.test(cid)) return false;
+  if(cid && /(^|[\s\/,–-])(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PE|PI|RJ|RN|RO|RR|SP|SE|TO)\s*$/i.test(cid)) return false;
+  let t = String(p.telefone||"").replace(/\D/g,""); if(t.startsWith("55") && t.length>=12) t = t.slice(2);
+  const d = +t.slice(0,2); return d>=41 && d<=55;
+}
+let relReg = "sem_sul"; try{ const v = localStorage.getItem("funil_relreg"); if(["sem_sul","sul","tudo"].includes(v)) relReg = v; }catch(e){}
+const REL_REG_NOME = {sem_sul:"Sem o Sul (SP, Bahia e demais)", sul:"Só o Sul · parceria Dr. Gustavo", tudo:"Todas as regiões"};
+function pacRel(){ const t = [...pacientes.values()]; return relReg==="tudo" ? t : t.filter(p=>relReg==="sul" ? ehSul(p) : !ehSul(p)); }
+
 function periodoRel(){
   const t = hoje();
   if(relPer==="30") return {ini:somaDias(t,-29), fim:t, nome:"Últimos 30 dias"};
@@ -2785,7 +2803,7 @@ function periodoRel(){
 }
 
 function calcRelatorio(ini, fim){
-  const todos = [...pacientes.values()];
+  const todos = pacRel();
   const noPer = d => !!d && d.slice(0,10)>=ini && d.slice(0,10)<=fim;
   const ANTES = ["lead","agendou","noshow"];
   const leads = todos.filter(p=>noPer(p.criadoEm));
@@ -2884,7 +2902,7 @@ function tabelaCoorte(grupos, rotulo){
 }
 function relConversao(ini, fim){
   const noPer = d => !!d && d.slice(0,10)>=ini && d.slice(0,10)<=fim;
-  const coorte = [...pacientes.values()].filter(p=>noPer(p.criadoEm) && p.etapa!=="triagem");
+  const coorte = pacRel().filter(p=>noPer(p.criadoEm) && p.etapa!=="triagem");
   const porChave = f => { const m = {}; coorte.forEach(p=>{ const k = f(p)||"Não informado"; (m[k]=m[k]||[]).push(p); }); return Object.entries(m).map(([k,l])=>[k,coorteDe(l)]).sort((a,b)=>b[1].leads-a[1].leads); };
   const tot = coorteDe(coorte);
   const perdas = {}; coorte.filter(p=>p.etapa==="perdido").forEach(p=>{ const m = String(p.motivoPerda||"Sem motivo").split(/ — |:/)[0].trim(); perdas[m]=(perdas[m]||0)+1; });
@@ -2900,7 +2918,7 @@ function painelInvestimento(box, ini, fim, R, C){
     const gasto = linhas.reduce((a,x)=>a+Number(x.valor||0),0);
     const conversas = linhas.reduce((a,x)=>a+Number(x.conversas||0),0);
     const noPer = d => !!d && d.slice(0,10)>=ini && d.slice(0,10)<=fim;
-    const cirFeitas = [...pacientes.values()].filter(p=>noPer(p.dataCirurgiaRealizada)).length;
+    const cirFeitas = pacRel().filter(p=>noPer(p.dataCirurgiaRealizada)).length;
     const cada = (n) => n ? brl(gasto/n) : "—";
     const ms = el("div","mini-stats");
     [[brl(gasto),"gasto no período"],[String(conversas),"conversas iniciadas pelo anúncio · "+cada(conversas)+" cada"],
@@ -2917,13 +2935,14 @@ function painelInvestimento(box, ini, fim, R, C){
       lista.forEach(([n,x])=>{ const tr = el("tr"); tr.style.cursor="default"; tr.append(el("td",null,n), el("td","num",brl(x.v)), el("td","num",String(x.c)), el("td","num",x.c?brl(x.v/x.c):"—")); body.appendChild(tr); });
       tb.appendChild(body); tw.appendChild(tb); c.appendChild(tw);
     }
+    if(relReg!=="tudo") c.appendChild(el("div","hint","Atenção: o gasto do Meta é o total da conta (inclui os anúncios do RS); os leads, consultas e cirurgias seguem o filtro de região."));
     c.appendChild(el("div","hint","Custo por lead, consulta e cirurgia = gasto do período ÷ o que aconteceu no mesmo período (todas as origens). As cirurgias de hoje costumam vir de anúncios de meses atrás: para decidir, olhe períodos longos (3 a 6 meses)."));
   }).catch(()=>{ c.textContent = ""; c.appendChild(el("div","hint","Não consegui ler o gasto do Meta agora.")); });
 }
 
 function renderRel(){
   const box = $("#relview"); box.textContent = "";
-  const per = periodoRel(); const R = calcRelatorio(per.ini, per.fim);
+  const per = periodoRel(); per.nome += " · " + REL_REG_NOME[relReg]; const R = calcRelatorio(per.ini, per.fim);
 
   const head = el("div","hoje-head");
   const hl = el("div"); hl.append(el("h2",null,"Relatórios"), el("div","dt",per.nome+" · "+dataBR(per.ini)+" a "+dataBR(per.fim)));
@@ -2933,6 +2952,11 @@ function renderRel(){
   selP.style.width="auto";
   selP.addEventListener("change",e=>{ relPer=e.target.value; try{localStorage.setItem("funil_relper",relPer);}catch(err){} if(relPer==="custom"&&!relIni){relIni=somaDias(hoje(),-13);relFim=hoje();} renderRel(); });
   acts.appendChild(selP);
+  const selR = sel("r_reg",["sem_sul","sul","tudo"],relReg);
+  [...selR.options].forEach(o=>o.textContent={sem_sul:"Sem o Sul",sul:"Só o Sul (Dr. Gustavo)",tudo:"Todas as regiões"}[o.value]);
+  selR.style.width="auto"; selR.title="Sul = RS, SC e PR (parceria do Dr. Gustavo). Os casos do Dr. Gustavo em SP continuam em \"Sem o Sul\".";
+  selR.addEventListener("change",e=>{ relReg=e.target.value; try{localStorage.setItem("funil_relreg",relReg);}catch(err){} renderRel(); });
+  acts.appendChild(selR);
   if(relPer==="custom"){
     const a = inp("r_ini","date",relIni); const b = inp("r_fim","date",relFim); a.style.width=b.style.width="auto";
     a.addEventListener("change",e=>{relIni=e.target.value; renderRel();}); b.addEventListener("change",e=>{relFim=e.target.value; renderRel();});
