@@ -2571,7 +2571,7 @@ function abrirReuniao(cir){
     for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]]),[nPerd,"Perdido"]]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
     // quem já foi revisado hoje (salvou classificação/ação, inclusive Perdido) sai da lista e vai para "Revisados hoje"
     // revisado hoje = salvou na reunião OU alguém mexeu na ficha hoje (follow-up, etapa, cobrar em…)
-    const revisado = p=>{ const r = ultimaReu(p); return !!(r && r.data===hojeR) || (p.historico||[]).some(hh=>hh.data===hojeR && hh.por && !/claude|bia|sistema|agenda|autom/i.test(hh.por)); };
+    const revisado = p=>{ const r = ultimaReu(p); return !!(r && r.data===hojeR) || (p.historico||[]).some(hh=>hh.data===hojeR && hh.por && !/^(claude|bia)\b|sistema|agenda google|autom/i.test(hh.por)); };
     // com ação marcada para frente (cobrar em uma data futura) sai da pauta até a data chegar
     const aguardando = p=>!revisado(p) && p.dataProximaAcao && p.dataProximaAcao > hojeR;
     const pend = ps.filter(p=>!revisado(p) && !aguardando(p) && p.etapa!=="perdido"), feitosL = ps.filter(revisado);
