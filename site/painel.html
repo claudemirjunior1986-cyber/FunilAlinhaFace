@@ -2570,11 +2570,17 @@ function abrirReuniao(cir){
     const nPerd = ps.filter(p=>{ const r=ultimaReu(p); return r && String(r.classe).startsWith("Perdido: "); }).length;
     for(const [v,l] of [[ps.length,"pacientes"],[feitos,"revisados hoje"],...REU_CLASSES.map(c=>[cont[c[0]]||0,c[0]]),[nPerd,"Perdido"]]){ const d=el("div"); d.append(el("b",null,String(v)), el("span",null,l)); stats.appendChild(d); }
     // quem já foi revisado hoje (salvou classificação/ação, inclusive Perdido) sai da lista e vai para "Revisados hoje"
-    const revisado = p=>{ const r = ultimaReu(p); return !!(r && r.data===hojeR); };
-    const pend = ps.filter(p=>!revisado(p) && p.etapa!=="perdido"), feitosL = ps.filter(revisado);
+    // revisado hoje = salvou na reunião OU alguém mexeu na ficha hoje (follow-up, etapa, cobrar em…)
+    const revisado = p=>{ const r = ultimaReu(p); return !!(r && r.data===hojeR) || (p.historico||[]).some(hh=>hh.data===hojeR && hh.por && !/claude|bia|sistema|agenda|autom/i.test(hh.por)); };
+    // com ação marcada para frente (cobrar em uma data futura) sai da pauta até a data chegar
+    const aguardando = p=>!revisado(p) && p.dataProximaAcao && p.dataProximaAcao > hojeR;
+    const pend = ps.filter(p=>!revisado(p) && !aguardando(p) && p.etapa!=="perdido"), feitosL = ps.filter(revisado);
+    const aguardL = ps.filter(p=>aguardando(p) && p.etapa!=="perdido").sort((a,b)=>a.dataProximaAcao.localeCompare(b.dataProximaAcao));
+    const detAg = document.createElement("details"); detAg.className="leads-bia";
+    const smAg = document.createElement("summary"); smAg.textContent = "Com ação marcada · voltam na data · "+aguardL.length; detAg.appendChild(smAg);
     const det = document.createElement("details"); det.className="leads-bia";
     const sm = document.createElement("summary"); sm.textContent = "Revisados hoje · "+feitosL.length; det.appendChild(sm);
-    [...pend.map(p=>[p,lista]), ...feitosL.map(p=>[p,det])].forEach(([p,alvo])=>{
+    [...pend.map(p=>[p,lista]), ...feitosL.map(p=>[p,det]), ...aguardL.map(p=>[p,detAg])].forEach(([p,alvo])=>{
       const card = el("div","ia-caso");
       const t = el("div","topo");
       const nm = el("a",null,p.nome||"Sem nome"); nm.title="Abrir a ficha"; nm.addEventListener("click",()=>{ fecharOverlays(); abrirDrawer(p.id); });
@@ -2629,6 +2635,7 @@ function abrirReuniao(cir){
     });
     if(!pend.length) lista.appendChild(el("div","hint", ps.length ? "Todos os pacientes deste cirurgião já foram revisados hoje. 👏" : "Nenhum paciente consultado em aberto com esse cirurgião."));
     if(feitosL.length) lista.appendChild(det);
+    if(aguardL.length) lista.appendChild(detAg);
   }
   copiar.addEventListener("click", ()=>{
     if(sel.value==="__"){ toast("Escolha o cirurgião primeiro."); return; }
