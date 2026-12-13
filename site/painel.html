@@ -1363,10 +1363,10 @@ function renderExames(){
   const todosEx0 = examesAndamento();
   // filtro por cirurgião (lembrado neste navegador)
   let fDr = ""; try{ fDr = localStorage.getItem("funil_ex_dr") || ""; }catch(e){}
-  const drs = {}; todosEx0.forEach(p=>{ const d = drDe(p); drs[d] = (drs[d]||0)+1; });
+  const drs = {}; todosEx0.forEach(p=>{ const d = drReg(p); drs[d] = (drs[d]||0)+1; });
   if(fDr && !drs[fDr]) fDr = "";
   let busca = (renderExames._q || "").trim().toLowerCase();
-  const todosEx = todosEx0.filter(p=>(!fDr || drDe(p)===fDr) && (!busca || String(p.nome||"").toLowerCase().includes(busca) || String(p.telefone||"").replace(/\D/g,"").includes(busca.replace(/\D/g,"")||"#")));
+  const todosEx = todosEx0.filter(p=>(!fDr || drReg(p)===fDr) && (!busca || String(p.nome||"").toLowerCase().includes(busca) || String(p.telefone||"").replace(/\D/g,"").includes(busca.replace(/\D/g,"")||"#")));
   const depois = todosEx.filter(p=>p.dataProximaAcao && p.dataProximaAcao > hoje())
     .sort((a,b)=>a.dataProximaAcao.localeCompare(b.dataProximaAcao));
   const todos = todosEx.filter(p=>!depois.includes(p));
@@ -1538,7 +1538,9 @@ function renderAfo(){ renderMedico("afo"); }
 function renderMedico(k){
   const m = MEDICOS[k];
   const box = $("#"+k+"view"); box.textContent = "";
-  const lista = casosMedico(m);
+  let fReg = ""; if(k==="gus"){ try{ fReg = localStorage.getItem("funil_gus_reg") || ""; }catch(e){} }
+  const noReg = p => !fReg || (fReg==="RS" ? ehSul(p) : !ehSul(p));
+  const lista = casosMedico(m).filter(noReg);
   const dias = p => { const d = diasDesde(esperaDesde(p)); return d==null ? 0 : Math.max(d,0); };
 
   const head = el("div","hoje-head");
@@ -1551,7 +1553,15 @@ function renderMedico(k){
   acts.appendChild(bLista);
   head.append(hl,acts); box.appendChild(head);
 
-  const meus = pacientesDoMedico(m);
+  if(k==="gus"){
+    const bar = el("div"); bar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px";
+    const todosG = casosMedico(m).concat(pacientesDoMedico(m));
+    [["","Todos"],["SP","Dr. Gustavo SP"],["RS","Dr. Gustavo RS (parceria)"]].forEach(([v,l])=>{
+      const c = el("button","btn btn-sm"+(fReg===v?" btn-primary":""),l); c.type="button";
+      c.addEventListener("click",()=>{ try{ localStorage.setItem("funil_gus_reg", v); }catch(e){} renderMedico(k); }); bar.appendChild(c); });
+    box.appendChild(bar);
+  }
+  const meus = pacientesDoMedico(m).filter(noReg);
   const parados = lista.filter(p=>dias(p)>=5);
   const k2 = el("div","kpis");
   [{l:"Esperando retorno", v:lista.length, h:"casos com o "+m.nome},
@@ -1885,6 +1895,10 @@ const parcVoucher = p => p.voucherParceiro || "clínica parceira";
 
 // nome do cirurgião do paciente (Dr. Gustavo, Dr. Victor, Dr. Afonso…) — nunca fixo
 const drDe = p => p && p.cirurgiao ? nomeCirurgiao(p.cirurgiao) : (EQUIPE ? nomeCirurgiao(EQUIPE) : "Dr. Gustavo");
+// Dr. Gustavo dividido em SP e RS (Sul = parceria, sem retorno): usado nos filtros por cirurgião
+const GUS_EMAIL = "gu.martins00@gmail.com";
+const ehGus = p => !!p && (p.cirurgiao===GUS_EMAIL || (!p.cirurgiao && !EQUIPE && drDe(p)==="Dr. Gustavo"));
+const drReg = p => { const d = drDe(p); return d==="Dr. Gustavo" ? d+(ehSul(p)?" RS":" SP") : d; };
 // link do Google Maps a partir do endereço (sem chave nem integração: é só um endereço de busca)
 const linkMaps = end => { const t = String(end||"");
   const e = /ira[ií]|kathye/i.test(t) ? "Av. Iraí, 300 - Moema, São Paulo - SP"
@@ -2428,16 +2442,25 @@ async function abrirAnaliseIA(){
         c.addEventListener("click",()=>{ filtro=k; chips.querySelectorAll("button").forEach(x=>x.classList.remove("btn-primary")); c.classList.add("btn-primary"); desenhar(); });
         chips.appendChild(c);
       });
-      b.append(chips, lista);
+      let fDrIA = (volta && volta.dr) || "";
+      const drIA = c => { const p = pacientes.get(c.id); return p ? drReg(p) : (c.cirurgiao||"Sem cirurgião"); };
+      const contDr = {}; (a.casos||[]).forEach(c=>{ const d = drIA(c); contDr[d]=(contDr[d]||0)+1; });
+      const chipsDr = el("div"); chipsDr.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px";
+      [["","Todos os cirurgiões"], ...Object.keys(contDr).sort().map(d=>[d, d+(d==="Dr. Gustavo RS"?" (parceria)":"")+" · "+contDr[d]])].forEach(([k,l])=>{
+        const c = el("button","btn btn-sm"+(k===fDrIA?" btn-primary":""),l);
+        c.addEventListener("click",()=>{ fDrIA=k; chipsDr.querySelectorAll("button").forEach(x=>x.classList.remove("btn-primary")); c.classList.add("btn-primary"); desenhar(); });
+        chipsDr.appendChild(c);
+      });
+      b.append(chips, chipsDr, lista);
       // casos que a equipe já mexeu depois da análise (histórico novo, etapa mudou ou encerrado) saem da lista principal
       const diaAn = String(a.em||"").slice(0,10);
       const atualizado = (c)=>{ const p = pacientes.get(c.id); if(!p) return true;
         return ["perdido","cir_feita","posop"].includes(p.etapa) || (c.etapa && p.etapa!==c.etapa)
           || (p.historico||[]).some(hh=>String(hh.data||"")>diaAn); };
       const tratados = a.casos.filter(atualizado);
-      const abreFichaIA = (id)=>{ VOLTA_IA = { filtro, rolagem: b.scrollTop, id }; fecharOverlays(); abrirDrawer(id); };
+      const abreFichaIA = (id)=>{ VOLTA_IA = { filtro, dr: fDrIA, rolagem: b.scrollTop, id }; fecharOverlays(); abrirDrawer(id); };
       const desenhar = ()=>{ lista.innerHTML="";
-      a.casos.filter(c=>!atualizado(c)).filter(c=>!filtro || String(c.chance||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()===filtro).forEach((c,i)=>{
+      a.casos.filter(c=>!atualizado(c)).filter(c=>!fDrIA || drIA(c)===fDrIA).filter(c=>!filtro || String(c.chance||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()===filtro).forEach((c,i)=>{
         const k=String(c.chance||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
         const card = el("div","ia-caso");
         if(volta && volta.id===c.id){ card.style.outline = "2px solid var(--accent)"; card.style.outlineOffset = "2px"; }
@@ -2450,7 +2473,7 @@ async function abrirAnaliseIA(){
         if(c.nota!=null) t.appendChild(el("span","meta","atenção "+c.nota+"/100"));
         card.appendChild(t);
         const etq = STAGES.find(e=>e.k===c.etapa)||{};
-        card.appendChild(el("div","meta",[c.cirurgiao, etq.l||c.etapa].filter(Boolean).join(" · ")));
+        card.appendChild(el("div","meta",[pacientes.get(c.id)?drReg(pacientes.get(c.id)):c.cirurgiao, etq.l||c.etapa].filter(Boolean).join(" · ")));
         if(c.motivo) card.appendChild(el("div",null,c.motivo));
         if(c.acao) card.appendChild(el("div","acao","👉 "+c.acao+(c.quem?" — "+c.quem:"")));
         lista.appendChild(card);
@@ -2501,10 +2524,12 @@ const REU_CLASSES = [
   ["Ficar em cima","Indeciso, some e volta: contato humano semanal"],
   ["Aguardando","Já tem data (exame, retorno) ou disse quando volta: só cobrar na data"],
   ["Esfriou","Desistiu ou sem resposta há 45+ dias: marcar perdido com o motivo"]];
-let REU_CIR = null;   // null = nenhum escolhido; "" = fichas sem cirurgião
+let REU_CIR = null;   // null = nenhum escolhido; "" = fichas sem cirurgião; Dr. Gustavo vira "email|SP" ou "email|RS"
+const reuKey = p => { const c = p.cirurgiao||""; return c===GUS_EMAIL ? c+(ehSul(p)?"|RS":"|SP") : c; };
+const reuNome = k => { if(!k) return "Sem cirurgião"; const [e,r] = String(k).split("|"); return nomeCirurgiao(e)+(r?" "+r:""); };
 function abrirReuniao(cir){
   fecharOverlays();
-  if(cir!=null) REU_CIR = cir;
+  if(cir!=null) REU_CIR = cir===GUS_EMAIL ? cir+"|SP" : cir;
   const scrim = el("div","scrim"); scrim.addEventListener("click",fecharOverlays);
   const m = el("div","modal"); m.style.width="min(900px,96vw)"; m.setAttribute("role","dialog"); m.setAttribute("aria-label","Reunião semanal");
   const h = el("header"); h.append(el("h2",null,"📋 Reunião semanal com o cirurgião"));
@@ -2516,12 +2541,12 @@ function abrirReuniao(cir){
   document.body.append(scrim,m);
 
   const todos = [...pacientes.values()].filter(p=>REU_ETAPAS.includes(p.etapa) || (p.etapa==="perdido" && p.reuniao && p.reuniao.data===hoje()));
-  const cirs = [...new Set(todos.map(p=>p.cirurgiao||""))];
+  const cirs = [...new Set(todos.map(reuKey))];
   const sel = el("select"); sel.style.maxWidth="320px";
   const o0 = el("option",null,"Escolha o cirurgião…"); o0.value="__"; sel.appendChild(o0);
-  cirs.sort((a,b)=>(a?nomeCirurgiao(a):"~").localeCompare(b?nomeCirurgiao(b):"~")).forEach(c=>{
-    const n = todos.filter(p=>(p.cirurgiao||"")===c).length;
-    const o = el("option",null,(c?nomeCirurgiao(c):"Sem cirurgião na ficha")+" · "+n); o.value=c; if(c===REU_CIR) o.selected=true; sel.appendChild(o); });
+  cirs.sort((a,b)=>(a?reuNome(a):"~").localeCompare(b?reuNome(b):"~")).forEach(c=>{
+    const n = todos.filter(p=>reuKey(p)===c).length;
+    const o = el("option",null,(c?reuNome(c)+(c.endsWith("|RS")?" (parceria)":""):"Sem cirurgião na ficha")+" · "+n); o.value=c; if(c===REU_CIR) o.selected=true; sel.appendChild(o); });
   const rot = document.createElement("details"); rot.className="leads-bia";
   const rs = document.createElement("summary"); rs.textContent="Roteiro (20 a 30 min)"; rot.appendChild(rs);
   rot.appendChild(el("div","hint","1) Pendências da semana passada · 2) Paciente a paciente: “Qual foi sua sensação na consulta? Ele quer operar? O que falta: exame, laudo, retorno, orçamento, autorização? Qual a maior preocupação dele? O que podemos fazer para ajudar?” · 3) O que depende do cirurgião (laudos, retornos, guias) · 4) Ler em voz alta as ações combinadas."));
@@ -2537,7 +2562,7 @@ function abrirReuniao(cir){
   function desenhar(){
     lista.innerHTML=""; stats.innerHTML="";
     if(sel.value==="__"){ lista.appendChild(el("div","hint","Escolha o cirurgião para ver os pacientes dele.")); return; }
-    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR)
+    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>reuKey(p)===REU_CIR)
       .sort((a,b)=>(ehSul(a)-ehSul(b)) || (ordem[a.etapa]??9)-(ordem[b.etapa]??9) || String(a.dataConsulta||"").localeCompare(String(b.dataConsulta||"")));
     const hojeR = hoje();
     const feitos = ps.filter(p=>ultimaReu(p) && ultimaReu(p).data===hojeR).length;
@@ -2583,12 +2608,12 @@ function abrirReuniao(cir){
         if(FUNIL.sb){ try{ const fr = await FUNIL.sb.from("funil_pacientes").select("dados").eq("id", p.id).maybeSingle(); if(fr.data && fr.data.dados) base = Object.assign({id:p.id}, fr.data.dados); }catch(e){} }
         const q = Object.assign({}, base);
         const agora = new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit"});
-        const cirN = REU_CIR ? nomeCirurgiao(REU_CIR) : "cirurgião";
+        const cirN = REU_CIR ? nomeCirurgiao(REU_CIR.split("|")[0]) : "cirurgião";
         const texto = "Reunião semanal com "+cirN+": "+classe+(acao?" · "+acao:"");
         let hist = (q.historico||[]).filter(hh=>!(hh.tipo==="reuniao" && hh.data===hojeR));   // salvar de novo no mesmo dia substitui
         q.historico = hist.concat([{ data:hojeR, hora:agora, tipo:"reuniao", por:FUNIL._nome||"", cobrarEm:cobrar||"",
           texto: texto+(cobrar?" · cobrar em "+dataBR(cobrar):"") }]).slice(-40);
-        q.reuniao = { data:hojeR, classe, acao, cobrarEm:cobrar||"", por:FUNIL._nome||"", cirurgiao:REU_CIR||"" };
+        q.reuniao = { data:hojeR, classe, acao, cobrarEm:cobrar||"", por:FUNIL._nome||"", cirurgiao:(REU_CIR||"").split("|")[0] };
         q.ultimoFollow = { data:hojeR, hora:agora, por:FUNIL._nome||"", texto };
         if(perdido){
           q.etapa = "perdido"; q.motivoPerda = classe.slice(9) + (acao?" — "+acao:"");
@@ -2608,9 +2633,9 @@ function abrirReuniao(cir){
   copiar.addEventListener("click", ()=>{
     if(sel.value==="__"){ toast("Escolha o cirurgião primeiro."); return; }
     const hojeR = hoje();
-    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>(p.cirurgiao||"")===REU_CIR && p.reuniao && p.reuniao.data===hojeR);
+    const ps = todos.map(p=>pacientes.get(p.id)||p).filter(p=>reuKey(p)===REU_CIR && p.reuniao && p.reuniao.data===hojeR);
     if(!ps.length){ toast("Nenhum paciente salvo hoje para esse cirurgião."); return; }
-    let txt = "📋 Reunião semanal · "+(REU_CIR?nomeCirurgiao(REU_CIR):"Sem cirurgião")+" · "+dataBR(hojeR)+"\n";
+    let txt = "📋 Reunião semanal · "+(REU_CIR?reuNome(REU_CIR):"Sem cirurgião")+" · "+dataBR(hojeR)+"\n";
     [...REU_CLASSES.map(c=>c[0]), "Perdido"].forEach(c=>{ const g = ps.filter(p=>c==="Perdido" ? String(p.reuniao.classe).startsWith("Perdido: ") : p.reuniao.classe===c); if(!g.length) return;
       txt += "\n*"+c+" ("+g.length+")*\n" + g.map(p=>"• "+(p.nome||"Sem nome")+": "+(c==="Perdido"?String(p.reuniao.classe).slice(9)+(p.reuniao.acao?" — ":""):"")+p.reuniao.acao+(p.reuniao.cobrarEm?" (cobrar "+dataBR(p.reuniao.cobrarEm)+")":"")).join("\n") + "\n"; });
     navigator.clipboard?.writeText(txt).then(()=>toast("Resumo copiado — cole no WhatsApp."), ()=>toast("Não consegui copiar."));
