@@ -22,7 +22,8 @@
 //   - SP ONLINE (26/11/2026)  -> dividido: 80% Victor, 20% Afonso (medicoSPOnline); Gustavo não recebe on-line de SP
 //   - Online de RS e demais estados -> Dr. Gustavo (agenda do Google, como já é feito)
 //   - PRESENCIAL (nov/2026): a Bia não marca. acao=presencial manda o caso por WhatsApp ao cirurgião
-//     (Nordeste -> Victor; SP -> Afonso, ou Gustavo se Moema; RS -> Gustavo) e a secretária dele marca.
+//     (Nordeste -> Victor; SP -> Mooca = Dr. Afonso, Vila Mariana = Equipe Clínica Bucomaxilofacial (Roberta marca); RS -> Gustavo).
+//     13/12/2026: Moema saiu (Dra. Kathye e Dr. Gustavo às quartas).
 //     Campos: estado, local (unidade), nome, preferencia (dias/períodos), resumo, telefone, chat_id
 //   - Presencial em outros estados -> não existe; a Bia oferece online
 
@@ -91,21 +92,21 @@ const quando = (d: string, h: string) => {
 const MEDICOS: Record<string, { nome: string; email: string; unidades: string }> = {
   victor: { nome: "Dr. Victor", email: "admvictorssa@gmail.com", unidades: "Salvador" },
   afonso: { nome: "Dr. Afonso", email: "dr.aptrindadefilho@gmail.com", unidades: "Mooca" },
-  gustavo: { nome: "Dr. Gustavo", email: "gu.martins00@gmail.com", unidades: "Porto Alegre ou Moema (SP, Av. Jandira, 257, às quartas)" },
+  gustavo: { nome: "Dr. Gustavo", email: "gu.martins00@gmail.com", unidades: "Porto Alegre" },
+  bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "bucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
 };
-// Moema (SP): Dra. Kathye Bomfim (equipe do Dr. Victor) às terças e sextas, 9h–17h, Av. Iraí, 300, sala 207;
-// o Dr. Gustavo atende em Moema às quartas. Quem pediu quarta vai para o Gustavo; o resto, para a equipe do Dr. Victor.
-const MOEMA_KATHYE = "SP · Moema (Av. Iraí, 300, sala 207) · Dra. Kathye";
-function moemaGustavo(pref: string) { return /quarta/.test(semAcento(pref || "")) && !/terca|sexta/.test(semAcento(pref || "")); }
-function medicoPresencial(estado: string, local: string, pref = ""): string | null {
+// SP presencial (13/12/2026): Mooca (Dr. Afonso) ou Vila Mariana/Vila Clementino (Equipe Clínica Bucomaxilofacial; a Roberta escolhe o cirurgião e marca)
+const VILA_MARIANA = "SP · Vila Mariana (R. Botucatu, 591, cj 122 – Vila Clementino)";
+const ehVilaMariana = (t: string) => /vila mariana|clementino|botucatu|santa cruz|hospital sao paulo|saint paul/.test(semAcento(t || ""));
+function medicoPresencial(estado: string, local: string, _pref = ""): string | null {
   if (NORDESTE.includes(estado)) return "victor";
-  if (estado === "SP") return /moema|irai|kathye/.test(semAcento(local)) ? (moemaGustavo(pref) ? "gustavo" : "victor") : "afonso";
+  if (estado === "SP") return ehVilaMariana(local) ? "bucomaxilo" : "afonso";
   if (estado === "RS") return "gustavo";
   return null;
 }
 function unidadesDe(estado: string) {
   if (NORDESTE.includes(estado)) return "Salvador";
-  if (estado === "SP") return "3 endereços em São Paulo: 1) Mooca, Av. Paes de Barros, 3399, com o Dr. Afonso, terça, quinta e sexta, 9h–17h; 2) Moema, Av. Iraí, 300, sala 207 (pertinho do metrô e ao lado do shopping), com a Dra. Kathye Bomfim, da equipe do Dr. Victor, terça e sexta, 9h–17h; 3) Moema, Av. Jandira, 257, com o Dr. Gustavo, às quartas. Ao apresentar, cite os 3 endereços com dia e médico";
+  if (estado === "SP") return "2 unidades em São Paulo: 1) Mooca, Av. Paes de Barros, 3399, com o Dr. Afonso, terça, quinta e sexta, 9h–17h; 2) Vila Mariana (Vila Clementino), Rua Botucatu, 591, conjunto 122, Edifício Saint Paul Office Center, a uns 380 m do metrô Hospital São Paulo (Linha Lilás) e 600 m do metrô Santa Cruz, com a Equipe Clínica Bucomaxilofacial. Pergunte só \"Mooca ou Vila Mariana?\". Moema não existe mais.";
   if (estado === "RS") return "Porto Alegre";
   return "";
 }
@@ -413,7 +414,7 @@ function rota(estado: string, mod: string) {
     }
     return { tipo: "funil", medico: "victor" };
   }
-  // São Paulo: online e presencial com o Dr. Afonso (presencial em Moema é com o Dr. Gustavo, via Ana Clara)
+  // São Paulo: online com Dr. Afonso/Victor; presencial Mooca (Afonso) ou Vila Mariana (Equipe Clínica Bucomaxilofacial)
   if (estado === "SP") return { tipo: "funil", medico: "afonso" };
   // on-line dos demais estados (RS etc.): Dr. Gustavo pela agenda do funil (só :15 e :45; ocupados vêm do Google dele)
   if (mod === "Online") return { tipo: "funil", medico: "gustavo" };
@@ -674,8 +675,9 @@ Deno.serve(async (req) => {
       const est2 = (await ufInteligente(cidade, p.telefone || "")).uf || uf(p.estado || "");
       const tudo = pac.join(" ");
       const pref = respostaA(ms, /dias|per[ií]odo|hor[áa]rio/i);
-      const chave = medicoPresencial(est2, /moema|ira[ií]/i.test(tudo) ? "Moema" : /mooca/i.test(tudo) ? "Mooca" : "", pref);
-      const local = /moema|ira[ií]/i.test(tudo) ? (chave === "victor" ? MOEMA_KATHYE : "Moema") : /mooca/i.test(tudo) ? "Mooca" : "";
+      const vm = ehVilaMariana(tudo), mo = /mooca/i.test(tudo);
+      const chave = medicoPresencial(est2, vm && !mo ? "Vila Mariana" : mo ? "Mooca" : "", pref);
+      const local = chave === "bucomaxilo" ? VILA_MARIANA : mo ? "Mooca" : "";
       if (!chave) return json({ ok: false, motivo: "sem_estado", cidade });
       const med = MEDICOS[chave];
       const quiz = quizDe(pac);
@@ -693,8 +695,8 @@ Deno.serve(async (req) => {
       const pref0 = p.preferencia || p.preferencia_horario || "";
       const chave = medicoPresencial(est, p.local || p.unidade || "", pref0);
       const local0 = p.local || p.unidade || "";
-      const kathye = chave === "victor" && est === "SP";
-      const local = kathye ? MOEMA_KATHYE : local0;
+      const equipe = chave === "bucomaxilo";
+      const local = equipe ? VILA_MARIANA : local0;
       if (!chave) return json({ ok: false, instrucao: rota(est, "Presencial").instrucao });
       const med = MEDICOS[chave];
       const tel = p.telefone || p.contact_phone || p.phone || "";
@@ -707,9 +709,9 @@ Deno.serve(async (req) => {
       });
       if (!res?.ok) return json({ ok: false, motivo: res?.motivo, instrucao: "Não consegui encaminhar agora. Transfira para a Ana Clara." });
       return json({ ok: true, medico: med.nome,
-        instrucao: kathye
-          ? "Pronto, o caso foi enviado à equipe do Dr. Victor. Diga à pessoa: \"Passei seu caso para a Dra. Kathye Bomfim, da equipe do Dr. Victor, que atende em Moema (Av. Iraí, 300, sala 207, pertinho do metrô e ao lado do shopping) às terças e sextas, das 9h às 17h. "
-            + "A equipe dela vai entrar em contato para marcar o melhor dia e horário da sua consulta presencial.\" "
+        instrucao: equipe
+          ? "Pronto, o caso foi enviado. Diga à pessoa, em 1 mensagem: \"Pronto, [Nome]! Encaminhei seu pedido de avaliação presencial para a nossa equipe da Vila Mariana (Rua Botucatu, 591, cj 122, Vila Clementino, pertinho do metrô Hospital São Paulo).\" "
+            + "Não ofereça horários, não fale de secretária nem prometa contato em dia ou horário. "
           : `Pronto, o caso foi enviado ao ${med.nome}. Diga à pessoa: "Passei seu caso para o ${med.nome}. `
           + "A secretária dele vai entrar em contato para marcar o melhor dia e horário da sua consulta presencial.\" "
           + "Não ofereça horários nem envie link da Ana Clara." });
