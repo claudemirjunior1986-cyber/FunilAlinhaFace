@@ -13,9 +13,9 @@ with dias as (
    group by 1, 2
 )
 insert into public.agenda_grade (medico, dia_semana, inicio, fim, modalidades, local, endereco, especial)
-select medico, dia_semana, '06:00', ini, '{Online}', 'Online', null, true from dias where ini > '06:00'
+select medico, dia_semana, '06:00'::time, ini, '{Online}'::text[], 'Online'::text, null::text, true from dias where ini > '06:00'
 union all
-select medico, dia_semana, fim, '22:00', '{Online}', 'Online', null, true from dias where fim < '22:00';
+select medico, dia_semana, fim, '22:00'::time, '{Online}'::text[], 'Online'::text, null::text, true from dias where fim < '22:00';
 
 -- oferta: só a grade normal
 create or replace function public.agenda_slots(
