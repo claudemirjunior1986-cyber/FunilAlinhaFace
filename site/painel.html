@@ -714,7 +714,7 @@ const ACOES = [
   "Reativar paciente parado",
   "Outro (escrever)"
 ];
-const HORARIOS = (()=>{const a=[];for(let m=8*60;m<=19*60+45;m+=15){a.push(String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"));}return a;})();
+const HORARIOS = (()=>{const a=[];for(let m=6*60;m<=21*60+45;m+=15){a.push(String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"));}return a;})();
 const PIPELINE = ["agendou","compareceu","exames_sol","exames_ok","retorno","proposta","docs_conv","autorizacao","autorizado","cir_marcada"];
 const CIRURGIA = ["docs_conv","autorizacao","autorizado"];
 const CIR_LABEL = {docs_conv:"Cobrar carteirinha e documentos do paciente", autorizacao:"Cobrar a autorização com o convênio", autorizado:"Agendar a cirurgia com o hospital e o cirurgião"};
