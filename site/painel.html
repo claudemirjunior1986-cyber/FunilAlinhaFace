@@ -2137,7 +2137,8 @@ function painelAlertasBia(){
 }
 
 /* ============ presencial: cobrar o cirurgião até a secretária marcar ============ */
-const presAguardando = () => [...pacientes.values()].filter(p=>p.presencialEncaminhado && !p.dataConsulta && !["perdido","noshow"].includes(p.etapa));
+// quem tem "cobrar em" numa data futura sai da lista e volta sozinho no dia (13/12/2026)
+const presAguardando = () => [...pacientes.values()].filter(p=>p.presencialEncaminhado && !p.dataConsulta && !["perdido","noshow"].includes(p.etapa) && !(p.dataProximaAcao && p.dataProximaAcao > hoje()));
 function linkCobrarCirurgiao(p){
   const m = CIRURGIOES.find(c=>c.email===p.cirurgiao) || {};
   const num = String(m.whatsapp||"").replace(/\D/g,"");
