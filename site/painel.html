@@ -871,10 +871,15 @@ async function conectar(){
     $("#alertaTopo").before(av); }
   bDemo.addEventListener("click", ()=>{ try{ localStorage.setItem("funilDemo", DEMO ? "0" : "1"); }catch(e){} location.reload(); });
   $("#btnSenha").addEventListener("click", FUNIL.trocarSenha);
-  try{
-    const { data } = await FUNIL.sb.from("perfis").select("email,nome,whatsapp").eq("papel","cirurgiao").order("nome");
-    CIRURGIOES = data || [];   // inclui o "Dr. Joaquim (teste)" para casos de demonstração
-  }catch(e){ CIRURGIOES = []; }
+  // lista de cirurgiões; se vier vazia (sessão ainda não pronta no aparelho), tenta de novo
+  for(let tent = 0; tent < 3; tent++){
+    try{
+      const { data } = await FUNIL.sb.from("perfis").select("email,nome,whatsapp").eq("papel","cirurgiao").order("nome");
+      CIRURGIOES = data || [];   // inclui o "Dr. Joaquim (teste)" para casos de demonstração
+    }catch(e){ CIRURGIOES = []; }
+    if(CIRURGIOES.length) break;
+    await new Promise(r=>setTimeout(r, 1500));
+  }
   if(EQUIPE){ CIRURGIOES = CIRURGIOES.filter(c=>String(c.email).toLowerCase()===EQUIPE);
     const sub = document.querySelector(".brand .sub"); if(sub && CIRURGIOES[0]) sub.textContent = "Equipe do " + CIRURGIOES[0].nome; }
   DB = criarDB(FUNIL.sb);
@@ -1233,7 +1238,11 @@ function renderCir(){
 }
 
 /* ============ exames pedidos pelo cirurgião ============ */
-const nomeCirurgiao = email => (CIRURGIOES.find(c=>c.email===email)||{}).nome || email || "Cirurgião";
+// nomes fixos de reserva: se a lista de cirurgiões não carregar no aparelho, nunca mostra o e-mail (14/12/2026)
+const CIR_NOMES_FIXOS = {"gu.martins00@gmail.com":"Dr. Gustavo","dr.aptrindadefilho@gmail.com":"Dr. Afonso","admvictorssa@gmail.com":"Dr. Victor",
+  "samuelsmoraes@gmail.com":"Dr. Samuel","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
+const nomeCirurgiao = email => { const e = String(email||"").trim().toLowerCase();
+  return (CIRURGIOES.find(c=>String(c.email||"").toLowerCase()===e)||{}).nome || CIR_NOMES_FIXOS[e] || (e.includes("@") ? "o cirurgião" : email) || "Cirurgião"; };
 const temRessonancia = p => (p.examesTipos||[]).includes("Ressonância magnética") || /resson/i.test(p.examesPedidos||"");
 function examesPendentes(){
   return [...pacientes.values()].filter(p=>p.consultaPediuExames && !p.examesVistoEm)
