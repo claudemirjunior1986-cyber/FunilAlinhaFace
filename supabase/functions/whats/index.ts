@@ -1284,6 +1284,47 @@ async function reengajar(p: any) {
   return out;
 }
 
+// ---------- 14/12/2026: a Bia ofereceu horários e a pessoa não escolheu: UMA mensagem gentil 40 min depois ----------
+// Só na fase de escolha de horário, uma vez por oferta (a própria mensagem não traz horário, então não se repete).
+const OFERTA_HORARIO = /\b(tenho|temos|hor[aá]rios?|livres?|dispon[ií]ve(l|is)|consigo)\b.{0,120}\b\d{1,2}h(\d{2})?\b|\b\d{1,2}h(\d{2})?\b.{0,40}\b(ou|às|as|a|até)\b.{0,20}\b\d{1,2}h/i;
+const primeiroNomeBom = (n: unknown) => { const x = String(n || "").trim().split(/\s+/)[0] || "";
+  return /^[A-Za-zÀ-ÿ]{2,20}$/.test(x) && !/^(alinha|bia|dr|dra|equipe|cliente|paciente)$/i.test(x) ? x.charAt(0).toUpperCase() + x.slice(1).toLowerCase() : ""; };
+const textoRetomadaHorario = (nome: string) => (nome ? "Oi, " + nome + "! " : "Oi! ")
+  + "Percebi que você ainda não escolheu o horário 😊 Algum dos que te mandei fica bom para você, ou prefere que eu veja outras opções? Fico no aguardo, sem pressa.";
+async function retomadaHorario(p: any) {
+  const agora = new Date();
+  const hSP = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(agora));
+  const dow = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(agora);
+  if (!p.forcar && (dow === "Sun" || hSP < 8 || hSP >= 20 || (dow === "Sat" && hSP >= 14))) return { ok: true, fora_do_horario: true };
+  const ate = new Date(agora.getTime() - 40 * 60e3).toISOString(), de = new Date(agora.getTime() - 4 * 3600e3).toISOString();
+  const r = await dbs(`funil_whats?select=chat_id,telefone,nome,ultima,ultima_de,ultima_em,humano,retomada_horario_em&humano=eq.false&ultima_de=eq.assistant&ultima_em=lt.${ate}&ultima_em=gt.${de}&order=ultima_em.asc&limit=40`);
+  const cands: any[] = r.ok ? await r.json() : [];
+  const fora = await foraDoFunil();
+  const out = { ok: true, avaliadas: 0, enviadas: 0, lista: [] as any[] };
+  for (const w of cands) {
+    if (!OFERTA_HORARIO.test(String(w.ultima || ""))) continue;
+    if (w.retomada_horario_em && Date.parse(w.retomada_horario_em) >= Date.parse(w.ultima_em)) continue;
+    const tel = digitos(w.telefone);
+    if (tel.length < 12 || tel.length > 13 || fora.has(so8(tel))) continue;
+    const fr = await dbs(`funil_pacientes?select=dados&dados->>telefone=like.*${so8(tel)}&order=atualizado_em.desc&limit=1`);
+    const fi = fr.ok ? (await fr.json())[0] : null;
+    const etapa = fi?.dados?.etapa || "";
+    if (fi && (String(fi.dados?.demo || "") === "true" || !["", "triagem", "lead", "noshow"].includes(etapa) || fi.dados?.dataConsulta && fi.dados.dataConsulta >= agora.toISOString().slice(0, 10))) continue;
+    out.avaliadas++;
+    const msg = textoRetomadaHorario(primeiroNomeBom(fi?.dados?.nome) || primeiroNomeBom(w.nome));
+    out.lista.push({ nome: fi?.dados?.nome || w.nome, tel8: so8(tel), oferta_em: w.ultima_em, msg });
+    if (p.simular) continue;
+    try {
+      await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ retomada_horario_em: agora.toISOString(), ultima: msg.slice(0, 160), ultima_de: "assistant", ultima_em: agora.toISOString() }) });
+      await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w.chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada do horário)" }) });
+      out.enviadas++;
+    } catch (e) { out.lista[out.lista.length - 1].erro = String((e as Error).message).slice(0, 80); }
+  }
+  return out;
+}
+
 // ---------- completar fichas pela conversa (nome, cidade, tratamento, convênio, origem, queixa) ----------
 // Só preenche o que está vazio ou genérico; nunca mexe em etapa travada, próxima ação, exames, voucher ou cirurgia.
 const SYS_FICHA = "Você lê a conversa de WhatsApp entre um contato e a Bia (assistente da Alinha Face, que agenda consultas de DTM/ATM e cirurgia ortognática; às vezes também implantes dentários) e extrai dados para a ficha do paciente. "
@@ -1827,6 +1868,9 @@ Deno.serve(async (req) => {
   if (p.acao === "reengajar") {
     try { const a = await reengajar({}); let b: any = null; if (!a.fora_do_horario) { try { b = await recuperarFaltosos({}); } catch (e) { b = { erro: String((e as Error).message) }; } } return json({ ...a, faltosos: b }); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
+  if (p.acao === "retomada_horario") {
+    try { return json(await retomadaHorario({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "aprendizado_diario_passo") {
     try { return json(await aprendizadoDiarioPasso()); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
@@ -2328,6 +2372,7 @@ Deno.serve(async (req) => {
       case "reativar_implantes_teste": return json(await reativarImplantes({ simular: true }));
       case "relatorio_cobranca_teste": return json(await relatorioCobranca(true));
       case "preencher_fichas_teste": return json(await preencherFichas({ simular: !!p.simular, limite: Number(p.limite) || 5, refazer: !!p.refazer }));
+      case "retomada_horario_teste": return json(await retomadaHorario({ simular: p.simular !== false, forcar: !!p.forcar }));
       case "reengajar_teste": return json(await reengajar({ simular: p.simular !== false, forcar: true, limite: Number(p.limite) || 5 }));
       case "auditoria_grupo": return json({ ok: true, ...(await auditoriaGrupo(String(p.grupo || ""), Array.isArray(p.achados) ? p.achados : [])) });
       case "reescrever_comportamento": return json({ ok: true, ...(await reescreverComportamento(String(p.licoes || ""), auth)) });
