@@ -1932,8 +1932,8 @@ const linkMaps = end => { const t = String(end||"");
 const MSG = {
   d0: p=>`Oi, ${primeiroNome(p)}! Como cortesia da Alinha Face, você ganhou um voucher para os exames que ${doDr(p)} pediu, na ${parcVoucher(p)}. Ele é no seu nome e vale até ${dataBR(vencVoucher(p)||somaDias(hoje(),VOUCHER_DIAS))}. Segue em anexo com o endereço da clínica. Qualquer dúvida pra agendar, me chama!`,
   d1: p=>`Oi, ${primeiroNome(p)}! Tudo bem? Aqui é da Alinha Face. Passando pra saber como você se sentiu na consulta com ${doDr(p)} e se ficou alguma dúvida. Se puder, deixa sua avaliação pra gente no Google, ajuda muito: [link]`,
-  d3: p=>`Oi, ${primeiroNome(p)}! Conseguiu agendar os exames que ${doDr(p)} pediu? Se precisar de ajuda pra encontrar um laboratório perto de você, me avisa que eu te ajudo.`,
-  d7: p=>`Oi, ${primeiroNome(p)}! Os exames já ficaram prontos? Pode me mandar por aqui mesmo que eu encaminho pr${doDr(p)} e já deixo seu retorno agendado.`,
+  d3: p=>`Olá, ${primeiroNome(p)}! Tudo bem? Espero que sim 😊 Aqui é da Alinha Face. Passando para saber se você já conseguiu agendar os exames que ${doDr(p)} pediu. Se precisar de ajuda para encontrar um laboratório perto de você, é só me avisar que eu te ajudo.`,
+  d7: p=>`Olá, ${primeiroNome(p)}! Tudo bem? Espero que sim 😊 Aqui é da Alinha Face. Passando para saber se os seus exames já ficaram prontos. Se já estiverem, pode me mandar por aqui mesmo que eu encaminho pr${doDr(p)} e já deixo o seu retorno agendado.`,
   d15: p=>`Oi, ${primeiroNome(p)}, tudo certo? Notei que ainda não conseguimos seguir com os exames. Aconteceu alguma coisa? Me conta que a gente vê juntos o melhor caminho.`,
   d30: p=>`Oi, ${primeiroNome(p)}! Vou pausar o acompanhamento por aqui pra não te incomodar. Quando quiser retomar, é só me chamar que seguimos de onde paramos.`,
   v2: p=>`Oi, ${primeiroNome(p)}! Já conseguiu agendar seus exames na ${parcVoucher(p)}? Lembrando que o voucher vale até ${dataBR(vencVoucher(p))}. Se quiser, te ajudo a marcar agora.`,
