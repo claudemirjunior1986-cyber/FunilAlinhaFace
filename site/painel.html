@@ -1242,7 +1242,7 @@ function renderCir(){
 const CIR_NOMES_FIXOS = {"gu.martins00@gmail.com":"Dr. Gustavo","dr.aptrindadefilho@gmail.com":"Dr. Afonso","admvictorssa@gmail.com":"Dr. Victor",
   "samuelsmoraes@gmail.com":"Dr. Samuel","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
 const nomeCirurgiao = email => { const e = String(email||"").trim().toLowerCase();
-  return (CIRURGIOES.find(c=>String(c.email||"").toLowerCase()===e)||{}).nome || CIR_NOMES_FIXOS[e] || (e.includes("@") ? "o cirurgião" : email) || "Cirurgião"; };
+  return (CIRURGIOES.find(c=>String(c.email||"").toLowerCase()===e)||{}).nome || CIR_NOMES_FIXOS[e] || (e.includes("@") ? "cirurgião" : email) || "Cirurgião"; };
 const temRessonancia = p => (p.examesTipos||[]).includes("Ressonância magnética") || /resson/i.test(p.examesPedidos||"");
 function examesPendentes(){
   return [...pacientes.values()].filter(p=>p.consultaPediuExames && !p.examesVistoEm)
