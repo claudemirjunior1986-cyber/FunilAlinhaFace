@@ -328,6 +328,9 @@
   .rot-sec b{font-family:var(--font-display);font-size:16px;letter-spacing:-.01em}
   .rot-sec .num{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700}
   .rot-sec span.h{font-size:12.5px;color:var(--ink-3)}
+  .exame-dest{border:2px solid #2F6B8C;margin-bottom:6px}
+  .exame-dest>.panel-head{background:#E6F0F6}
+  .exame-dest>.panel-head h3{font-size:15px;color:#2F6B8C}
   .rot-vazio{padding:12px 14px;font-size:13px;color:var(--ink-3);background:var(--surface);border:1px dashed var(--line);border-radius:var(--radius)}
   .pres-cob .cir-grp{display:flex;align-items:center;gap:8px;margin:12px 0 0;padding:8px 14px;background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:700;font-size:13px}
   .pres-cob .cir-grp .n{font-family:var(--font-mono);font-size:12px;font-weight:500;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:0 7px}
@@ -2241,6 +2244,22 @@ function renderHoje(){
   const secTit = (n, t, h)=>{ const d = el("div","rot-sec"); d.append(el("span","num",String(n)), el("b",null,t)); if(h) d.appendChild(el("span","h",h)); box.appendChild(d); };
   const CONFERIR = x => x.g==="triagem" || x.k==="vbaixa";
   const tConf = tarefas.filter(CONFERIR);
+  // cobrar exame: em evidência no topo, separado por cirurgião (14/12/2026)
+  const EXAME = x => !CONFERIR(x) && x.g!=="conf" && ["Cobrar exame","Exame travado","Cobrar uso do voucher"].includes(previaDe(x)[0]);
+  const tExame = tarefas.filter(EXAME);
+  if(tExame.length){
+    const pe = el("section","panel pres-cob exame-dest");
+    const he = el("div","panel-head"); he.append(el("h3",null,"🧪 Cobrar exame hoje"), el("span","n",String(tExame.length))); pe.appendChild(he);
+    pe.appendChild(el("div","hint","Pacientes que já têm o pedido de exame e ainda não mandaram o resultado. Use o WhatsApp da linha, registre em Feito e, se o paciente disser uma data, coloque como próxima ação na ficha."));
+    const gE = {}; tExame.forEach(x=>{ const k = drReg(x.p); (gE[k]=gE[k]||[]).push(x); });
+    for(const g of Object.keys(gE).sort((a,b)=>(a==="Dr. Gustavo RS")-(b==="Dr. Gustavo RS") || a.localeCompare(b))){
+      const sub = el("div","cir-grp"); sub.append(el("span",null,"👨‍⚕️ "+g), el("span","n",String(gE[g].length)));
+      if(g==="Dr. Gustavo RS") sub.appendChild(el("span","obs","parceria"));
+      pe.appendChild(sub);
+      gE[g].sort((a,b)=>(b.late-a.late)||((a.p.nome||"")<(b.p.nome||"")?-1:1)).forEach(tk=>pe.appendChild(linhaTarefa(tk)));
+    }
+    box.appendChild(pe);
+  }
 
   // 1 · conferir
   secTit(1, "Conferir", "o que precisa de uma olhada antes de falar com alguém");
@@ -2295,7 +2314,7 @@ function renderHoje(){
 
   // tarefas
   const pt = el("section","panel");
-  const tPac = tarefas.filter(x=>!CONFERIR(x));
+  const tPac = tarefas.filter(x=>!CONFERIR(x) && !EXAME(x));
   const ph = el("div","panel-head"); ph.append(el("h3",null,"Contatos de hoje"), el("span","n",String(tPac.length)));
   pt.appendChild(ph);
   if(!tPac.length){
@@ -2402,8 +2421,9 @@ function linhaTarefa(tk){
   const ctx = contextoDe(tk.p); if(ctx) mid.appendChild(el("div","t3",ctx));
   row.appendChild(mid);
   const ops = el("div","ops");
-  if(tk.msg){
-    const txt = MSG[tk.msg](tk.p);
+  const msgK = tk.msg || (tk.g==="acao" && previaDe(tk)[0]==="Cobrar exame" ? "d7" : "");
+  if(msgK){
+    const txt = MSG[msgK](tk.p);
     const w = el("button","btn btn-sm","WhatsApp"); w.title="Abrir conversa com a mensagem pronta"; w.addEventListener("click",()=>abrirWhats(tk.p,txt));
     const c = el("button","btn btn-sm btn-ghost","Copiar"); c.addEventListener("click",()=>copiar(txt));
     ops.append(w,c);
