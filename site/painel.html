@@ -315,6 +315,23 @@
   .step{font-family:var(--font-mono);font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--accent-soft);color:var(--accent);margin-right:6px;font-weight:500}
   .step.v{background:var(--warn-bg);color:var(--warn)}
   .step.p{background:var(--crit-bg);color:var(--crit)}
+  /* prévia do caso (rotina do dia) */
+  .prev{font-size:11px;font-weight:600;padding:1px 7px;border-radius:20px;margin-left:8px;white-space:nowrap;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line)}
+  .prev.exame{background:#E6F0F6;color:#2F6B8C;border-color:#BBD3E2}
+  .prev.retorno{background:#EEF3E8;color:#4F6F33;border-color:#CADBB6}
+  .prev.sumiu{background:var(--crit-bg);color:var(--crit);border-color:color-mix(in srgb,var(--crit) 30%,transparent)}
+  .prev.consulta{background:var(--accent-soft);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 25%,transparent)}
+  .prev.conv{background:var(--warn-bg);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+  .task .t3{font-size:11.5px;color:var(--ink-3);margin-top:2px;overflow-wrap:anywhere}
+  .rot-sec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:20px 2px 8px}
+  .rot-sec:first-of-type{margin-top:6px}
+  .rot-sec b{font-family:var(--font-display);font-size:16px;letter-spacing:-.01em}
+  .rot-sec .num{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700}
+  .rot-sec span.h{font-size:12.5px;color:var(--ink-3)}
+  .rot-vazio{padding:12px 14px;font-size:13px;color:var(--ink-3);background:var(--surface);border:1px dashed var(--line);border-radius:var(--radius)}
+  .pres-cob .cir-grp{display:flex;align-items:center;gap:8px;margin:12px 0 0;padding:8px 14px;background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:700;font-size:13px}
+  .pres-cob .cir-grp .n{font-family:var(--font-mono);font-size:12px;font-weight:500;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:0 7px}
+  .pres-cob .cir-grp .obs{font-weight:400;color:var(--ink-3);font-size:12px}
   #comercialTopo{margin:0 0 12px}
   #comercialTopo:empty{display:none}
   .jq{border:2px solid #6B4FA0;background:color-mix(in srgb,#6B4FA0 9%,var(--surface));border-radius:var(--radius);padding:12px 14px}
@@ -2158,7 +2175,9 @@ function painelPresencial(){
   const grpP = {}; l.forEach(p=>{ const k = drReg(p); (grpP[k]=grpP[k]||[]).push(p); });
   const ordG = Object.keys(grpP).sort((a,b)=>(a==="Dr. Gustavo RS")-(b==="Dr. Gustavo RS") || a.localeCompare(b));
   for(const g of ordG){
-    const sub = el("div","kpi-sep", g+(g==="Dr. Gustavo RS"?" (parceria)":"")+" · "+grpP[g].length); sub.style.margin = "12px 2px 4px"; sec.appendChild(sub);
+    const sub = el("div","cir-grp"); sub.append(el("span",null,"👨‍⚕️ "+g), el("span","n",String(grpP[g].length)));
+    if(g==="Dr. Gustavo RS") sub.appendChild(el("span","obs","parceria"));
+    sec.appendChild(sub);
   for(const p of grpP[g]){
     const d = diasDesde(p.presencialEncaminhado) || 0;
     const row = el("div","task"+(d>=2?" late":" warn")); row.appendChild(el("span","sev"));
@@ -2218,7 +2237,29 @@ function renderHoje(){
   for(const t of tiles){ const d = el("div","kpi"+(t.c?" "+t.c:"")); d.append(el("span","lbl",t.l), el("span","val",String(t.v)), el("span","hint",t.h)); k.appendChild(d); }
   box.appendChild(k);
 
+  // a rotina é dividida em 3 blocos: conferir · cobrar os cirurgiões · falar com os pacientes (14/12/2026)
+  const secTit = (n, t, h)=>{ const d = el("div","rot-sec"); d.append(el("span","num",String(n)), el("b",null,t)); if(h) d.appendChild(el("span","h",h)); box.appendChild(d); };
+  const CONFERIR = x => x.g==="triagem" || x.k==="vbaixa";
+  const tConf = tarefas.filter(CONFERIR);
+
+  // 1 · conferir
+  secTit(1, "Conferir", "o que precisa de uma olhada antes de falar com alguém");
   const pAl = painelAlertasBia(); if(pAl) box.appendChild(pAl);
+  if(tConf.length){
+    const pc = el("section","panel pres-cob");
+    const hc = el("div","panel-head"); hc.append(el("h3",null,"Conversas e vouchers para conferir"), el("span","n",String(tConf.length))); pc.appendChild(hc);
+    for(const [g,l] of [["triagem","Conversas novas a classificar"],["vou","Vouchers vencidos: marcar se foi usado"]]){
+      const lista = tConf.filter(x=>x.g===g).sort((a,b)=>(b.late-a.late)||((a.p.nome||"")<(b.p.nome||"")?-1:1));
+      if(!lista.length) continue;
+      pc.appendChild(el("div","grp",l+" · "+lista.length));
+      for(const tk of lista) pc.appendChild(linhaTarefa(tk));
+    }
+    box.appendChild(pc);
+  }
+  if(!pAl && !tConf.length) box.appendChild(el("div","rot-vazio","Nada para conferir agora."));
+
+  // 2 · cobrar os cirurgiões
+  secTit(2, "Cobrar os cirurgiões", "presencial sem data e casos esperando retorno, separados por cirurgião");
   const pPres = painelPresencial(); if(pPres) box.appendChild(pPres);
 
   // pendências com os cirurgiões: eles respondem pela área deles; a resposta volta para cá
@@ -2245,22 +2286,27 @@ function renderHoje(){
     pm.appendChild(lin);
     box.appendChild(pm);
   }
+  if(!pPres && !(!EQUIPE && (comMed.length || respostas))) box.appendChild(el("div","rot-vazio","Nenhum cirurgião para cobrar agora."));
+
+  // 3 · falar com os pacientes
+  secTit(3, "Falar com os pacientes", "cada linha mostra o que é o caso: cobrar exame, cobrar retorno, parou de responder…");
 
   const grid = el("div","hoje-grid");
 
   // tarefas
   const pt = el("section","panel");
-  const ph = el("div","panel-head"); ph.append(el("h3",null,"Contatos de hoje"), el("span","n",String(tarefas.length)));
+  const tPac = tarefas.filter(x=>!CONFERIR(x));
+  const ph = el("div","panel-head"); ph.append(el("h3",null,"Contatos de hoje"), el("span","n",String(tPac.length)));
   pt.appendChild(ph);
-  if(!tarefas.length){
+  if(!tPac.length){
     const e = el("div","done-empty"); e.append(el("strong",null,"Tudo em dia"), document.createTextNode("Nenhum paciente precisa de contato agora. Confira o painel e o resumo do dia."));
     pt.appendChild(e);
   }
   const GRUPOS = [
-    ["conf","Consultas de hoje e amanhã"],["cir","Cirurgias em andamento"],["triagem","Conversas a classificar"],["pos","Pós-consulta"],["vou","Vouchers de exames"],["acao","Próximas ações marcadas"],["lead","Leads parados"]
+    ["conf","Consultas de hoje e amanhã"],["cir","Cirurgias em andamento"],["pos","Pós-consulta"],["vou","Vouchers de exames"],["acao","Próximas ações marcadas"],["lead","Leads parados"]
   ];
   for(const [g,l] of GRUPOS){
-    const lista = tarefas.filter(x=>x.g===g).sort((a,b)=>(b.late-a.late)||((a.p.nome||"")<(b.p.nome||"")?-1:1));
+    const lista = tPac.filter(x=>x.g===g).sort((a,b)=>(b.late-a.late)||((a.p.nome||"")<(b.p.nome||"")?-1:1));
     if(!lista.length) continue;
     pt.appendChild(el("div","grp",l+" · "+lista.length));
     for(const tk of lista) pt.appendChild(linhaTarefa(tk));
@@ -2304,6 +2350,44 @@ function renderHoje(){
   box.appendChild(grid);
 }
 
+// prévia do caso: o que é preciso fazer, numa etiqueta curta (14/12/2026)
+function previaDe(tk){
+  const p = tk.p, a = semAcento(p.proximaAcao||"").toLowerCase();
+  if(tk.g==="conf") return tk.feito ? ["Consulta confirmada","consulta"] : ["Confirmar consulta","consulta"];
+  if(tk.k==="d0") return ["Emitir voucher de exames","exame"];
+  if(tk.k==="d1") return ["Como foi a consulta","consulta"];
+  if(tk.k==="d3" || tk.k==="d7") return ["Cobrar exame","exame"];
+  if(tk.k==="d15") return ["Exame travado","exame"];
+  if(tk.k==="d30") return ["Parou de responder · encerrar","sumiu"];
+  if(tk.g==="vou") return tk.k==="vbaixa" ? ["Conferir voucher","exame"] : ["Cobrar uso do voucher","exame"];
+  if(tk.g==="cir") return ({docs_conv:["Cobrar documentos","conv"], autorizacao:["Cobrar autorização","conv"], autorizado:["Agendar cirurgia","conv"]})[p.etapa] || ["Cirurgia","conv"];
+  if(tk.g==="triagem") return ["Classificar conversa",""];
+  if(tk.k==="reat") return ["Parou de responder · reativar","sumiu"];
+  if(tk.g==="acao"){
+    if(/^retorno d[oa] /.test(a)) return ["Resposta do cirurgião","retorno"];
+    if(/n[aã]o respond|sem resposta|sumiu|parou|retomar|reativ|vacuo|v[aá]cuo/.test(a)) return ["Parou de responder","sumiu"];
+    if(/exame|tomografia|raio|laudo|resson/.test(a)) return ["Cobrar exame","exame"];
+    if(/retorno/.test(a)) return ["Cobrar retorno","retorno"];
+    if(/or[cç]amento|proposta|valor/.test(a)) return ["Orçamento","conv"];
+    if(/autoriza|guia|convenio|carteirinha|document/.test(a)) return ["Convênio","conv"];
+    if(/remarc|reagend|faltou/.test(a)) return ["Remarcar consulta","consulta"];
+    if(/presencial|agendar|marcar/.test(a)) return ["Agendar consulta","consulta"];
+    if(p.etapa==="exames_sol") return ["Cobrar exame","exame"];
+    if(p.etapa==="exames_ok") return ["Cobrar retorno","retorno"];
+    return ["Ação marcada",""];
+  }
+  return ["",""];
+}
+// contexto em uma linha: cirurgião · etapa · último registro
+function contextoDe(p){
+  const partes = [];
+  if(p.cirurgiao || p.dataConsulta) partes.push(drReg(p));
+  const st = STAGE_BY_KEY[p.etapa]; if(st) partes.push(st.l + (p.etapa==="exames_sol" && p.dataExames ? " em "+dataBR(p.dataExames) : ""));
+  const h = (p.historico||[]).slice(-1)[0];
+  if(h && h.texto) partes.push("último registro "+dataBR(h.data)+": "+String(h.texto).slice(0,70));
+  return partes.join(" · ");
+}
+
 function linhaTarefa(tk){
   const row = el("div","task"+(tk.feito?" ok":(tk.late?" late":(tk.g==="vou"?" warn":""))));
   row.appendChild(el("span","sev"));
@@ -2311,9 +2395,12 @@ function linhaTarefa(tk){
   const t1 = el("div","t1");
   const nm = el("button",null,tk.p.nome||"Sem nome"); nm.title="Abrir ficha"; nm.addEventListener("click",()=>abrirDrawer(tk.p.id));
   t1.append(el("span","step "+tk.cls,tk.step), nm);
+  const [pl, pc] = previaDe(tk); if(pl) t1.appendChild(el("span","prev "+pc, pl));
   const t2 = el("div","t2"); t2.append(document.createTextNode(tk.txt+" · "+tk.sub));
   if(tk.late){ t2.append(document.createTextNode(" · ")); t2.append(el("span","late-txt","atrasada")); }
-  mid.append(t1,t2); row.appendChild(mid);
+  mid.append(t1,t2);
+  const ctx = contextoDe(tk.p); if(ctx) mid.appendChild(el("div","t3",ctx));
+  row.appendChild(mid);
   const ops = el("div","ops");
   if(tk.msg){
     const txt = MSG[tk.msg](tk.p);
