@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atualizando o painel…</title>
+<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;color:#334}</style></head>
+<body><p id="m">Atualizando o painel para a versão mais nova…</p>
+<script>
+(async()=>{
+  try{ if(navigator.serviceWorker){ for(const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } }catch(e){}
+  try{ if(window.caches){ for(const k of await caches.keys()) await caches.delete(k); } }catch(e){}
+  document.getElementById("m").textContent = "Pronto! Abrindo o painel…";
+  setTimeout(()=>location.replace("painel.html?v="+Date.now()), 600);
+})();
+</script></body></html>
