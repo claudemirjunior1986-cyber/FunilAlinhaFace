@@ -1296,7 +1296,7 @@ async function retomadaHorario(p: any) {
   const hSP = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false }).format(agora));
   const dow = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(agora);
   if (!p.forcar && (dow === "Sun" || hSP < 8 || hSP >= 20 || (dow === "Sat" && hSP >= 14))) return { ok: true, fora_do_horario: true };
-  const ate = new Date(agora.getTime() - 40 * 60e3).toISOString(), de = new Date(agora.getTime() - 4 * 3600e3).toISOString();
+  const ate = new Date(agora.getTime() - 40 * 60e3).toISOString(), de = new Date(agora.getTime() - 8 * 3600e3).toISOString();   // ofertas do mesmo dia
   const r = await dbs(`funil_whats?select=chat_id,telefone,nome,ultima,ultima_de,ultima_em,humano,retomada_horario_em&humano=eq.false&ultima_de=eq.assistant&ultima_em=lt.${ate}&ultima_em=gt.${de}&order=ultima_em.asc&limit=40`);
   const cands: any[] = r.ok ? await r.json() : [];
   const fora = await foraDoFunil();
