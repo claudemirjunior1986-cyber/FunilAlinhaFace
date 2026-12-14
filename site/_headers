@@ -1,0 +1,4 @@
+/*
+  Cache-Control: no-cache
+/icones/*
+  Cache-Control: public, max-age=86400
