@@ -706,7 +706,7 @@ const ORIGENS = ["Quiz do site","Anúncio (clique no WhatsApp)","Clique na foto 
 const TRATAMENTOS = ["DTM / ATM","Ortognática","DTM + Ortognática","A definir"];
 const OPME_PADRAO = {"DTM / ATM":11400,"Ortognática":25000,"DTM + Ortognática":36400,"A definir":0};
 const MODALIDADES = ["Online","Presencial"];
-const LOCAIS = ["Online","SP · Mooca (Av. Paes de Barros, 3399)","SP · Vila Mariana (R. Botucatu, 591, cj 122 – Vila Clementino)","Porto Alegre (R. Dr. Florêncio Ygartua, 422)","Salvador · Caminho das Árvores (R. da Alfazema, 761)"];
+const LOCAIS = ["Online","SP · Moema (Al. dos Jurupis, 455)","SP · Mooca (Av. Paes de Barros, 3399)","SP · Vila Mariana (R. Botucatu, 591, cj 122 – Vila Clementino)","Porto Alegre (R. Dr. Florêncio Ygartua, 422)","Salvador · Caminho das Árvores (R. da Alfazema, 761)"];
 const CONVENIOS = ["Sim","Não","Não sabe"];
 const PAGAMENTOS = ["Pelo convênio","Particular à vista","Particular parcelado","A definir"];
 const EMPRESAS_OPME = ["Rimedualc","Moch","Vertrauen","Outra empresa"];
@@ -1240,7 +1240,7 @@ function renderCir(){
 /* ============ exames pedidos pelo cirurgião ============ */
 // nomes fixos de reserva: se a lista de cirurgiões não carregar no aparelho, nunca mostra o e-mail (14/12/2026)
 const CIR_NOMES_FIXOS = {"gu.martins00@gmail.com":"Dr. Gustavo","dr.aptrindadefilho@gmail.com":"Dr. Afonso","admvictorssa@gmail.com":"Dr. Victor",
-  "samuelsmoraes@gmail.com":"Dr. Samuel","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
+  "samuelsmoraes@gmail.com":"Dr. Samuel","magnoliberato@hotmail.com":"Dr. Magno","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
 const nomeCirurgiao = email => { const e = String(email||"").trim().toLowerCase();
   return (CIRURGIOES.find(c=>String(c.email||"").toLowerCase()===e)||{}).nome || CIR_NOMES_FIXOS[e] || (e.includes("@") ? "cirurgião" : email) || "Cirurgião"; };
 const temRessonancia = p => (p.examesTipos||[]).includes("Ressonância magnética") || /resson/i.test(p.examesPedidos||"");
@@ -1933,7 +1933,7 @@ const drReg = p => { const d = drDe(p); return d==="Dr. Gustavo" ? d+(ehSul(p)?"
 const linkMaps = end => { const t = String(end||"");
   const e = /botucatu|clementino|vila mariana|saint paul/i.test(t) && !/^mooca/i.test(t) ? "R. Botucatu, 591 - Vila Clementino, São Paulo - SP"
           : /ira[ií]|kathye/i.test(t) ? "Av. Iraí, 300 - Moema, São Paulo - SP"
-          : /moema|jandira/i.test(t) ? "Av. Jandira, 257 - Moema, São Paulo - SP"
+          : /moema|jurupis/i.test(t) ? "Al. dos Jurupis, 455 - Moema, São Paulo - SP"
           : /porto alegre|ygartua/i.test(t) ? "R. Dr. Florêncio Ygartua, 422 - Porto Alegre - RS"
           : /mooca|paes de barros/i.test(t) ? "Av. Paes de Barros, 3399 - Mooca, São Paulo - SP"
           : /alfazema|caminho das [áa]rvores|salvador/i.test(t) ? "R. da Alfazema, 761 - Caminho das Árvores, Salvador - BA" : "";
