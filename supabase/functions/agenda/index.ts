@@ -94,9 +94,9 @@ const MEDICOS: Record<string, { nome: string; email: string; unidades: string }>
   afonso: { nome: "Dr. Afonso", email: "dr.aptrindadefilho@gmail.com", unidades: "Mooca" },
   gustavo: { nome: "Dr. Gustavo", email: "gu.martins00@gmail.com", unidades: "Porto Alegre" },
   bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "clinicabucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
-  magno: { nome: "Dr. Magno", email: "magnoliberato@hotmail.com", unidades: "Moema" },
+  magno: { nome: "Magno Liberato", email: "magnoliberato@hotmail.com", unidades: "Moema" },
 };
-// SP presencial (15/12/2026): Moema com o Dr. Magno é a 1ª opção; Bradesco escolhe entre Moema e Vila Mariana; Mooca (Dr. Afonso) se a pessoa pedir
+// SP presencial (15/12/2026): Moema com o Magno Liberato é a 1ª opção; Bradesco escolhe entre Moema e Vila Mariana; Mooca (Dr. Afonso) se a pessoa pedir
 const MOEMA = "SP · Moema (Al. dos Jurupis, 455)";
 const ehMooca = (t: string) => /mooca|paes de barros/.test(semAcento(t || ""));
 const ehMoema = (t: string) => /moema|jurupis/.test(semAcento(t || ""));
@@ -111,7 +111,7 @@ function medicoPresencial(estado: string, local: string, _pref = ""): string | n
 }
 function unidadesDe(estado: string) {
   if (NORDESTE.includes(estado)) return "Salvador";
-  if (estado === "SP") return "em São Paulo a unidade principal é MOEMA, com o Dr. Magno (Alameda dos Jurupis, 455, 10º andar, Moema; segunda à tarde e quinta à tarde e à noite). Ofereça SEMPRE Moema primeiro. "
+  if (estado === "SP") return "em São Paulo a unidade principal é MOEMA, com o Magno Liberato (Alameda dos Jurupis, 455, 10º andar, Moema; segunda à tarde e quinta à tarde e à noite). Ofereça SEMPRE Moema primeiro. "
     + "Se a pessoa tiver plano Bradesco, deixe ela escolher entre Moema e Vila Mariana (Vila Clementino, Rua Botucatu, 591, conjunto 122, pertinho do metrô Hospital São Paulo, com a Equipe Clínica Bucomaxilofacial). "
     + "Só se a pessoa não puder nos dias de Moema ou pedir outra região, ofereça Mooca (Av. Paes de Barros, 3399, com o Dr. Afonso) ou Vila Mariana.";
   if (estado === "RS") return "Porto Alegre";
@@ -434,8 +434,9 @@ function rota(estado: string, mod: string) {
 // Divisão das consultas ON-LINE de SP (decisão do Claudemir, 23/11/2026): 50% Dr. Victor, 30% Dr. Gustavo, 20% Dr. Afonso.
 // Vai para quem está mais abaixo da sua meta, contando as consultas on-line de pacientes de SP dos últimos 30 dias
 // (e as futuras). A escolha só muda quando entra uma consulta nova, então "consultar" e "agendar" caem no mesmo médico.
-// 15/12/2026: on-line de SP = 80% Dr. Magno, 10% Dr. Gustavo, 10% Dr. Victor. Dr. Afonso não faz mais on-line.
-const META_SP_ONLINE: Record<string, number> = { magno: 0.8, gustavo: 0.1, victor: 0.1, afonso: 0 };
+// 16/12/2026: on-line de SP = Magno Liberato SEMPRE primeiro (seg e qui à tarde). Quando a pessoa pede outro dia
+// ou não pode nos horários dele, o rodízio é entre Dr. Victor (80%) e Dr. Gustavo (20%). Dr. Afonso não faz on-line.
+const META_SP_ONLINE: Record<string, number> = { victor: 0.8, gustavo: 0.2, magno: 0, afonso: 0 };
 const EMAIL_CHAVE: Record<string, string> = { "admvictorssa@gmail.com": "victor", "gu.martins00@gmail.com": "gustavo", "dr.aptrindadefilho@gmail.com": "afonso", "magnoliberato@hotmail.com": "magno" };
 async function medicoSPOnline(_semGustavo = false): Promise<{ chave: string; ordem: string[]; contagem: Record<string, number> }> {
   // conta a partir de 26/11/2026 (início da divisão 80/20), no máximo os últimos 30 dias — assim o Victor não recebe
@@ -454,11 +455,12 @@ async function medicoSPOnline(_semGustavo = false): Promise<{ chave: string; ord
       if (ehSP) conta[ch]++;
     }
   } catch { /* sem contagem: segue a meta pura */ }
-  const total = conta.victor + conta.gustavo + conta.magno;
-  // ordem: quem está mais longe da meta primeiro (empate: Magno, Gustavo, Victor)
-  const ordem = ["magno", "gustavo", "victor"].map((ch) => ({ ch, f: META_SP_ONLINE[ch] * (total + 1) - conta[ch] }))
+  // Magno primeiro, sempre; depois Victor/Gustavo na ordem de quem está mais longe da meta 80/20
+  const total = conta.victor + conta.gustavo;
+  const resto = ["victor", "gustavo"].map((ch) => ({ ch, f: META_SP_ONLINE[ch] * (total + 1) - conta[ch] }))
     .sort((a, b) => b.f - a.f).map((x) => x.ch);
-  return { chave: ordem[0], ordem, contagem: conta };
+  const ordem = ["magno", ...resto];
+  return { chave: "magno", ordem, contagem: conta };
 }
 
 async function rpc(fn: string, body: unknown) {
@@ -681,7 +683,7 @@ Deno.serve(async (req) => {
       const est2 = (await ufInteligente(cidade, p.telefone || "")).uf || uf(p.estado || "");
       const tudo = pac.join(" ");
       const pref = respostaA(ms, /dias|per[ií]odo|hor[áa]rio/i);
-      // SP (15/12/2026): Moema (Dr. Magno) por padrão; Vila Mariana ou Mooca só se a pessoa escolheu
+      // SP (15/12/2026): Moema (Magno Liberato) por padrão; Vila Mariana ou Mooca só se a pessoa escolheu
       const unidadeSP = ehMoema(tudo) ? "Moema" : (ehVilaMariana(tudo) && !ehMooca(tudo)) ? "Vila Mariana" : (ehMooca(tudo) && !ehVilaMariana(tudo)) ? "Mooca" : "Moema";
       const chave = medicoPresencial(est2, unidadeSP, pref);
       const local = chave === "bucomaxilo" ? VILA_MARIANA : chave === "magno" ? MOEMA : chave === "afonso" ? "SP · Mooca (Av. Paes de Barros, 3399)" : "";
@@ -700,7 +702,7 @@ Deno.serve(async (req) => {
     }
     if (acao === "presencial") {
       const pref0 = p.preferencia || p.preferencia_horario || "";
-      // SP (15/12/2026): o local que a Bia mandou (Moema, Vila Mariana ou Mooca); sem local → Moema (Dr. Magno)
+      // SP (15/12/2026): o local que a Bia mandou (Moema, Vila Mariana ou Mooca); sem local → Moema (Magno Liberato)
       const chave = medicoPresencial(est, p.local || p.unidade || "", pref0);
       const local0 = p.local || p.unidade || "";
       const equipe = chave === "bucomaxilo";
@@ -729,14 +731,22 @@ Deno.serve(async (req) => {
     if (acao === "horarios") {
       const de = data(p.data || p.data_preferida || "") || null;
       let slots: { data: string; hora: string; endereco: string }[] = (await rpc("agenda_slots", { p_chave: r.medico, p_modalidade: mod, p_de: de })) || [];
-      // on-line de SP: se o escolhido não tem horário nos próximos 7 dias, passa ao próximo da divisão
+      // on-line de SP (16/12/2026): Magno Liberato primeiro. Se a pessoa pediu um dia em que ele não atende
+      // (ou não quer os horários dele), vai para o rodízio Victor 80% / Gustavo 20%.
+      let outrosDias = "";
       if (r.ordemSP) {
-        const lim = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-        for (const ch of r.ordemSP) {
-          if (slots.some((s) => String(s.data) <= lim)) break;
-          if (ch === r.medico) continue;
-          const s2 = (await rpc("agenda_slots", { p_chave: ch, p_modalidade: mod, p_de: de })) || [];
-          if (s2.length) { slots = s2; r = { ...r, medico: ch }; }
+        const recusou = /^s/i.test(String(p.outro_cirurgiao || p.outro || "").trim())
+          || /n[aã]o (posso|consigo|d[aá])|outro (dia|hor)|nenhum/i.test(String(p.observacao || ""));
+        const temNoDia = (ss: any[]) => de ? ss.some((x) => String(x.data) === de) : ss.some((x) => String(x.data) <= new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+        if (recusou || !temNoDia(slots)) {
+          for (const ch of r.ordemSP) {
+            if (ch === "magno") continue;
+            const s2 = (await rpc("agenda_slots", { p_chave: ch, p_modalidade: mod, p_de: de })) || [];
+            if (temNoDia(s2) || (!de && s2.length)) { slots = s2; r = { ...r, medico: ch }; break; }
+          }
+        } else {
+          outrosDias = "Magno Liberato atende on-line às segundas e quintas à tarde. Se a pessoa não puder nesses horários ou pedir outro dia (ex.: sexta, terça, manhã), "
+            + "NÃO diga que não tem atendimento: chame \"Consultar horários\" de novo com a data que ela pediu, que o sistema oferece outro cirurgião da equipe. ";
         }
       }
       const ord = [...slots].sort((x, y) => (x.data + x.hora).localeCompare(y.data + y.hora));
@@ -786,6 +796,7 @@ Deno.serve(async (req) => {
             + (r.medico === "gustavo"
               ? "Este médico (Dr. Gustavo) só atende em :15 e :45 (ex.: 14:15, 14:45). Se a pessoa pedir um horário cheio ou meia hora (14h, 14h30), marque o :15 ou :45 livre mais próximo, sem explicar a regra. Use só os horários de 'horas'. "
               : "Este médico atende em qualquer horário livre da faixa: hora cheia, meia ou quebrada (10:00, 10:15, 10:25, 10:30, 10:50...). A regra de só :15/:45 é EXCLUSIVA do Dr. Gustavo e não vale aqui. Se a pessoa pedir um horário dentro da faixa livre, aceite e marque esse horário exato. ")
+            + outrosDias
             + "Confirme com a pessoa antes de marcar. "
             + (mod === "Online" ? "Consulta online por vídeo, 15 minutos." : "Consulta presencial no endereço informado.")
             + (r.aviso ? " " + r.aviso : ""),
