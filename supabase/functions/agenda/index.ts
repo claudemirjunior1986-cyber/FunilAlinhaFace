@@ -94,9 +94,9 @@ const MEDICOS: Record<string, { nome: string; email: string; unidades: string }>
   afonso: { nome: "Dr. Afonso", email: "dr.aptrindadefilho@gmail.com", unidades: "Mooca" },
   gustavo: { nome: "Dr. Gustavo", email: "gu.martins00@gmail.com", unidades: "Porto Alegre" },
   bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "clinicabucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
-  magno: { nome: "Magno Liberato", email: "magnoliberato@hotmail.com", unidades: "Moema" },
+  magno: { nome: "Dr. Magno Liberato", email: "magnoliberato@hotmail.com", unidades: "Moema" },
 };
-// SP presencial (15/12/2026): Moema com o Magno Liberato é a 1ª opção; Bradesco escolhe entre Moema e Vila Mariana; Mooca (Dr. Afonso) se a pessoa pedir
+// SP presencial (15/12/2026): Moema com o Dr. Magno Liberato é a 1ª opção; Bradesco escolhe entre Moema e Vila Mariana; Mooca (Dr. Afonso) se a pessoa pedir
 const MOEMA = "SP · Moema (Al. dos Jurupis, 455)";
 const ehMooca = (t: string) => /mooca|paes de barros/.test(semAcento(t || ""));
 const ehMoema = (t: string) => /moema|jurupis/.test(semAcento(t || ""));
@@ -111,7 +111,7 @@ function medicoPresencial(estado: string, local: string, _pref = ""): string | n
 }
 function unidadesDe(estado: string) {
   if (NORDESTE.includes(estado)) return "Salvador";
-  if (estado === "SP") return "em São Paulo a unidade principal é MOEMA, com o Magno Liberato (Alameda dos Jurupis, 455, 10º andar, Moema; segunda à tarde e quinta à tarde e à noite). Ofereça SEMPRE Moema primeiro. "
+  if (estado === "SP") return "em São Paulo a unidade principal é MOEMA, com o Dr. Magno Liberato (Alameda dos Jurupis, 455, 10º andar, Moema; segunda à tarde e quinta à tarde e à noite). Ofereça SEMPRE Moema primeiro. "
     + "Se a pessoa tiver plano Bradesco, deixe ela escolher entre Moema e Vila Mariana (Vila Clementino, Rua Botucatu, 591, conjunto 122, pertinho do metrô Hospital São Paulo, com a Equipe Clínica Bucomaxilofacial). "
     + "Só se a pessoa não puder nos dias de Moema ou pedir outra região, ofereça Mooca (Av. Paes de Barros, 3399, com o Dr. Afonso) ou Vila Mariana.";
   if (estado === "RS") return "Porto Alegre";
@@ -434,7 +434,7 @@ function rota(estado: string, mod: string) {
 // Divisão das consultas ON-LINE de SP (decisão do Claudemir, 23/11/2026): 50% Dr. Victor, 30% Dr. Gustavo, 20% Dr. Afonso.
 // Vai para quem está mais abaixo da sua meta, contando as consultas on-line de pacientes de SP dos últimos 30 dias
 // (e as futuras). A escolha só muda quando entra uma consulta nova, então "consultar" e "agendar" caem no mesmo médico.
-// 16/12/2026: on-line de SP = Magno Liberato SEMPRE primeiro (seg e qui à tarde). Quando a pessoa pede outro dia
+// 16/12/2026: on-line de SP = Dr. Magno Liberato SEMPRE primeiro (seg e qui à tarde). Quando a pessoa pede outro dia
 // ou não pode nos horários dele, o rodízio é entre Dr. Victor (80%) e Dr. Gustavo (20%). Dr. Afonso não faz on-line.
 const META_SP_ONLINE: Record<string, number> = { victor: 0.8, gustavo: 0.2, magno: 0, afonso: 0 };
 const EMAIL_CHAVE: Record<string, string> = { "admvictorssa@gmail.com": "victor", "gu.martins00@gmail.com": "gustavo", "dr.aptrindadefilho@gmail.com": "afonso", "magnoliberato@hotmail.com": "magno" };
@@ -683,7 +683,7 @@ Deno.serve(async (req) => {
       const est2 = (await ufInteligente(cidade, p.telefone || "")).uf || uf(p.estado || "");
       const tudo = pac.join(" ");
       const pref = respostaA(ms, /dias|per[ií]odo|hor[áa]rio/i);
-      // SP (15/12/2026): Moema (Magno Liberato) por padrão; Vila Mariana ou Mooca só se a pessoa escolheu
+      // SP (15/12/2026): Moema (Dr. Magno Liberato) por padrão; Vila Mariana ou Mooca só se a pessoa escolheu
       const unidadeSP = ehMoema(tudo) ? "Moema" : (ehVilaMariana(tudo) && !ehMooca(tudo)) ? "Vila Mariana" : (ehMooca(tudo) && !ehVilaMariana(tudo)) ? "Mooca" : "Moema";
       const chave = medicoPresencial(est2, unidadeSP, pref);
       const local = chave === "bucomaxilo" ? VILA_MARIANA : chave === "magno" ? MOEMA : chave === "afonso" ? "SP · Mooca (Av. Paes de Barros, 3399)" : "";
@@ -702,7 +702,7 @@ Deno.serve(async (req) => {
     }
     if (acao === "presencial") {
       const pref0 = p.preferencia || p.preferencia_horario || "";
-      // SP (15/12/2026): o local que a Bia mandou (Moema, Vila Mariana ou Mooca); sem local → Moema (Magno Liberato)
+      // SP (15/12/2026): o local que a Bia mandou (Moema, Vila Mariana ou Mooca); sem local → Moema (Dr. Magno Liberato)
       const chave = medicoPresencial(est, p.local || p.unidade || "", pref0);
       const local0 = p.local || p.unidade || "";
       const equipe = chave === "bucomaxilo";
@@ -731,7 +731,7 @@ Deno.serve(async (req) => {
     if (acao === "horarios") {
       const de = data(p.data || p.data_preferida || "") || null;
       let slots: { data: string; hora: string; endereco: string }[] = (await rpc("agenda_slots", { p_chave: r.medico, p_modalidade: mod, p_de: de })) || [];
-      // on-line de SP (16/12/2026): Magno Liberato primeiro. Se a pessoa pediu um dia em que ele não atende
+      // on-line de SP (16/12/2026): Dr. Magno Liberato primeiro. Se a pessoa pediu um dia em que ele não atende
       // (ou não quer os horários dele), vai para o rodízio Victor 80% / Gustavo 20%.
       let outrosDias = "";
       let outrosLivres: any = undefined;
@@ -760,7 +760,7 @@ Deno.serve(async (req) => {
               pd.get(x.data)!.push(x.hora);
             }
             outrosLivres = [...pd].map(([d, hs]) => ({ data: d, dia: quando(d, "").replace(/ às $/, ""), faixa: faixas(hs), horas: hs.join(", ") }));
-            outrosDias = "Magno Liberato atende on-line só às segundas e quintas à tarde. OFEREÇA PRIMEIRO os horários dele (campo 'livres'). "
+            outrosDias = "Dr. Magno Liberato atende on-line só às segundas e quintas à tarde. OFEREÇA PRIMEIRO os horários dele (campo 'livres'). "
               + "Se a pessoa não puder nesses horários ou pedir outro dia/período (sexta, terça, de manhã…), NUNCA diga que não tem atendimento: "
               + "ofereça os horários do campo 'outros_livres' (outro cirurgião da equipe, " + (MEDICOS[altCh]?.nome || "Dr. Victor") + "), sem explicar a troca. "
               + (altCh === "gustavo" ? "Nos horários de 'outros_livres' o médico só atende em :15 e :45. " : "")

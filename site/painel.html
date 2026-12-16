@@ -1240,7 +1240,7 @@ function renderCir(){
 /* ============ exames pedidos pelo cirurgião ============ */
 // nomes fixos de reserva: se a lista de cirurgiões não carregar no aparelho, nunca mostra o e-mail (14/12/2026)
 const CIR_NOMES_FIXOS = {"gu.martins00@gmail.com":"Dr. Gustavo","dr.aptrindadefilho@gmail.com":"Dr. Afonso","admvictorssa@gmail.com":"Dr. Victor",
-  "samuelsmoraes@gmail.com":"Dr. Samuel","magnoliberato@hotmail.com":"Magno Liberato","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
+  "samuelsmoraes@gmail.com":"Dr. Samuel","magnoliberato@hotmail.com":"Dr. Magno Liberato","clinicabucomaxilofacial@alinhaface.com.br":"Equipe Clínica Bucomaxilofacial","demo@alinhaface.com.br":"Dr. Joaquim (teste)"};
 const nomeCirurgiao = email => { const e = String(email||"").trim().toLowerCase();
   return (CIRURGIOES.find(c=>String(c.email||"").toLowerCase()===e)||{}).nome || CIR_NOMES_FIXOS[e] || (e.includes("@") ? "cirurgião" : email) || "Cirurgião"; };
 const temRessonancia = p => (p.examesTipos||[]).includes("Ressonância magnética") || /resson/i.test(p.examesPedidos||"");
