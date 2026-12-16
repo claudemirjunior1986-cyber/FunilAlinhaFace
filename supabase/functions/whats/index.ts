@@ -129,7 +129,7 @@ async function gm(path: string, init: RequestInit = {}) {
     return await ia("/messages", { method: "POST", body: JSON.stringify({ to, type: "text", text: String(corpo.message || "").slice(0, 4000) }) });
   }
   if (/^\/channel\/[^/]+\/start-conversation$/.test(u.pathname)) {
-    return await ia("/messages", { method: "POST", body: JSON.stringify({ to: telBR(corpo.phone), type: "text", text: String(corpo.message || "").slice(0, 4000) }) });
+    return await ia("/messages", { method: "POST", body: JSON.stringify({ to: await numeroQueOPacienteUsa(telBR(corpo.phone)), type: "text", text: String(corpo.message || "").slice(0, 4000) }) });
   }
   if (/^\/chat\/[^/]+$/.test(u.pathname) && metodo === "DELETE") return {};    // apagar conversa auxiliar: nada a fazer
   if (/^\/workspace\/[^/]+$/.test(u.pathname)) return {};
@@ -142,10 +142,29 @@ async function gm(path: string, init: RequestInit = {}) {
 // ainda não existem na API do IA365: isso se faz na própria plataforma ("Ver conversas").
 const IA365_URL = "https://app.ia365.com.br/api/v1/agents/f31c4c00-a7ac-4bd7-834d-944bbbad912c/messages";
 const telBR = (t: unknown) => { let x = String(t || "").replace(/\D/g, ""); if (x.length === 10 || x.length === 11) x = "55" + x; return x; };
+// 16/12/2026 (caso Kelin, final 6367): o mesmo paciente pode ter 2 conversas, com e sem o 9º dígito (ex.: 5551997996367 e
+// 555197996367). Mensagem automática tem de ir para a conversa que o PACIENTE usa, senão a resposta dele cai na outra
+// conversa e a Bia fica sem o contexto. Regra: entre as conversas com os mesmos 8 últimos dígitos, usa a que tem a última
+// mensagem do paciente; se nenhuma tiver, prefere a de 12 dígitos (número antigo, sem o 9), que é a que o WhatsApp usa.
+async function numeroQueOPacienteUsa(to: string): Promise<string> {
+  try {
+    if (!/^55\d{10,11}$/.test(to)) return to;
+    const r = await fetch(SB_URL + `/rest/v1/funil_whats?select=chat_id,ultima_de,ultima_em&chat_id=like.*${to.slice(-8)}@s.whatsapp.net&order=ultima_em.desc&limit=6`,
+      { headers: { apikey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "", Authorization: "Bearer " + (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "") } });
+    const lista: any[] = r.ok ? await r.json() : [];
+    const nums = lista.map((c) => ({ n: String(c.chat_id).split("@")[0], de: c.ultima_de }))
+      .filter((c) => /^55\d{10,11}$/.test(c.n) && c.n.slice(0, 4) === to.slice(0, 4));
+    if (nums.length < 2 && !(nums.length === 1 && nums[0].n !== to)) return to;
+    const doPaciente = nums.find((c) => c.de === "user");
+    if (doPaciente) return doPaciente.n;
+    const curto = nums.find((c) => c.n.length === 12);
+    return curto ? curto.n : to;
+  } catch { return to; }
+}
 async function ia365(tel: string, corpo: Record<string, unknown>) {
   const k = Deno.env.get("IA365_API_KEY");
   if (!k) throw new Error("sem_chave");
-  const to = telBR(tel);
+  const to = await numeroQueOPacienteUsa(telBR(tel));
   if (to.length < 12) throw new Error("telefone inválido");
   const r = await fetch(IA365_URL, { method: "POST", headers: { "x-api-key": k, "Content-Type": "application/json" },
     body: JSON.stringify({ to, ...corpo }) });
