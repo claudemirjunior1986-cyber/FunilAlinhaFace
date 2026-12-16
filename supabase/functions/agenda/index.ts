@@ -734,6 +734,7 @@ Deno.serve(async (req) => {
       // on-line de SP (16/12/2026): Magno Liberato primeiro. Se a pessoa pediu um dia em que ele não atende
       // (ou não quer os horários dele), vai para o rodízio Victor 80% / Gustavo 20%.
       let outrosDias = "";
+      let outrosLivres: any = undefined;
       if (r.ordemSP) {
         const recusou = /^s/i.test(String(p.outro_cirurgiao || p.outro || "").trim())
           || /n[aã]o (posso|consigo|d[aá])|outro (dia|hor)|nenhum/i.test(String(p.observacao || ""));
@@ -745,8 +746,26 @@ Deno.serve(async (req) => {
             if (temNoDia(s2) || (!de && s2.length)) { slots = s2; r = { ...r, medico: ch }; break; }
           }
         } else {
-          outrosDias = "Magno Liberato atende on-line às segundas e quintas à tarde. Se a pessoa não puder nesses horários ou pedir outro dia (ex.: sexta, terça, manhã), "
-            + "NÃO diga que não tem atendimento: chame \"Consultar horários\" de novo com a data que ela pediu, que o sistema oferece outro cirurgião da equipe. ";
+          // já manda junto os horários do rodízio (Victor/Gustavo) para a Bia oferecer se a pessoa não puder com o Magno
+          let alt: any[] = [], altCh = "";
+          for (const ch of r.ordemSP) {
+            if (ch === "magno") continue;
+            const s2 = (await rpc("agenda_slots", { p_chave: ch, p_modalidade: mod, p_de: de })) || [];
+            if (s2.length) { alt = s2; altCh = ch; break; }
+          }
+          if (alt.length) {
+            const pd = new Map<string, string[]>();
+            for (const x of [...alt].sort((a: any, b: any) => (a.data + a.hora).localeCompare(b.data + b.hora))) {
+              if (!pd.has(x.data)) { if (pd.size >= 6) continue; pd.set(x.data, []); }
+              pd.get(x.data)!.push(x.hora);
+            }
+            outrosLivres = [...pd].map(([d, hs]) => ({ data: d, dia: quando(d, "").replace(/ às $/, ""), faixa: faixas(hs), horas: hs.join(", ") }));
+            outrosDias = "Magno Liberato atende on-line só às segundas e quintas à tarde. OFEREÇA PRIMEIRO os horários dele (campo 'livres'). "
+              + "Se a pessoa não puder nesses horários ou pedir outro dia/período (sexta, terça, de manhã…), NUNCA diga que não tem atendimento: "
+              + "ofereça os horários do campo 'outros_livres' (outro cirurgião da equipe, " + (MEDICOS[altCh]?.nome || "Dr. Victor") + "), sem explicar a troca. "
+              + (altCh === "gustavo" ? "Nos horários de 'outros_livres' o médico só atende em :15 e :45. " : "")
+              + "Para marcar qualquer um deles use a intenção de agendar normalmente com a data e a hora escolhidas. ";
+          }
         }
       }
       const ord = [...slots].sort((x, y) => (x.data + x.hora).localeCompare(y.data + y.hora));
@@ -783,7 +802,7 @@ Deno.serve(async (req) => {
       }
       return json({
         ok: true, medico: (MEDICOS[r.medico]?.nome || "Dr. Victor"), modalidade: mod, estado: est,
-        horarios: opcoes, livres, endereco: local,
+        horarios: opcoes, livres, outros_livres: outrosLivres, endereco: local,
         horario_pedido: pedidoLivre === null ? undefined : { data: diaPedido, hora: hp, livre: pedidoLivre },
         tambem,
         instrucao: !ord.length
