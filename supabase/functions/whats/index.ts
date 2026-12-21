@@ -1887,6 +1887,29 @@ Deno.serve(async (req) => {
   if (p.acao === "reengajar") {
     try { const a = await reengajar({}); let b: any = null; if (!a.fora_do_horario) { try { b = await recuperarFaltosos({}); } catch (e) { b = { erro: String((e as Error).message) }; } } return json({ ...a, faltosos: b }); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
+  // (21/12) retomar conversas que ficaram sem resposta enquanto a Bia esteve parada (créditos da Anthropic).
+  // Não recebe lista de fora: o próprio sistema escolhe as conversas (paciente esperando há 30 min a 4 dias, conversa com a Bia).
+  // {"acao":"retomar_pendentes"} só lista; com "executar":true a Bia responde cada uma (respond_pending), até 15.
+  if (p.acao === "retomar_pendentes") {
+    try {
+      const SRp = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      const hdrP = { apikey: SRp, Authorization: "Bearer " + SRp };
+      const ate = new Date(Date.now() - 30 * 60000).toISOString(), desde = new Date(Date.now() - 4 * 86400000).toISOString();
+      const lista: any[] = await fetch(SB_URL + `/rest/v1/funil_whats?select=chat_id,nome,tel8,ultima,ultima_em,humano&ultima_de=eq.user&ultima_em=gte.${desde}&ultima_em=lte.${ate}&order=ultima_em.asc&limit=40`, { headers: hdrP }).then((r) => r.ok ? r.json() : []);
+      const pf: any[] = await fetch(SB_URL + "/rest/v1/perfis?select=whatsapp", { headers: hdrP }).then((r) => r.ok ? r.json() : []);
+      const fora = new Set(pf.map((x: any) => so8(x.whatsapp)).filter(Boolean));
+      const alvo = lista.filter((c) => !c.humano && c.tel8 && !fora.has(c.tel8) && String(c.ultima || "").trim() && !ehFecho(c.ultima)).slice(0, 15);
+      const feitos: any[] = [];
+      if (p.executar === true) {
+        for (const c of alvo) {
+          try { await biaRetomaAgora(c.chat_id, "Bia (retomada após parada)"); feitos.push({ nome: c.nome, fim: String(c.tel8).slice(-4), ok: true }); }
+          catch (e) { feitos.push({ nome: c.nome, fim: String(c.tel8).slice(-4), ok: false, erro: String((e as Error).message || e).slice(0, 120) }); }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+      return json({ ok: true, executou: p.executar === true, alvo: alvo.map((c) => ({ nome: c.nome, fim: String(c.tel8).slice(-4), em: c.ultima_em })), feitos });
+    } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
   if (p.acao === "retomada_horario") {
     try { return json(await retomadaHorario({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
