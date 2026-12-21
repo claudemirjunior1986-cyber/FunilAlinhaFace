@@ -276,6 +276,17 @@ async function biaRetomaAgora(chatId: string, quem: string) {
         .sort((x: any, y: any) => msDe(x.at) - msDe(y.at));
       if (!novas.length) continue;
       const SRk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      // texto que parece raciocínio interno (ex.: "Preciso consultar os horários com a cidade…", caso Caio 21/12): não envia, avisa a equipe
+      const PENSOU = /^(preciso (saber|consultar|verificar)|vou (consultar|verificar|checar|chamar a inten)|antes de (consultar|chamar|agendar)|a inten[cç][aã]o)|\[ferramenta|resultado n[aã]o recebido|chamada com (data|campos)/i;
+      if (novas.some((m: any) => PENSOU.test(String(m.text || "").trim()))) {
+        try {
+          await rpc("abrir_alerta", { p_tipo: "bia_frase", p_chave: "pensou:" + chatId + ":" + t0,
+            p_titulo: "Bia gerou texto interno ao retomar — responda pelo painel", p_detalhe: String(novas[0].text).slice(0, 300), p_chat: chatId });
+          await avisarJuniorAna("⚠️ *A Bia não conseguiu retomar uma conversa*\nConversa: " + chatId.split("@")[0].slice(-8, -4) + "-" + chatId.split("@")[0].slice(-4)
+            + "\nEla gerou um texto interno em vez da resposta (não foi enviado ao paciente). Respondam pelo painel: https://funil-alinhaface.pages.dev/painel.html");
+        } catch { /* segue */ }
+        return { ok: true, quem, reenviadas: 0, bloqueada: true };
+      }
       for (const m of novas) {
         const texto = String(m.text).trim().slice(0, 4000);
         await gm(`/chat/${encodeURIComponent(chatId)}/send-message`, { method: "POST", body: JSON.stringify({ message: texto }) });
