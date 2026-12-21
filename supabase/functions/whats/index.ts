@@ -261,8 +261,32 @@ async function biaRetoma(chatId: string, quem = "Bia") {
 }
 async function biaRetomaAgora(chatId: string, quem: string) {
   // IA365: devolver com respond_pending faz a Bia responder a última mensagem do paciente, se ficou sem resposta
+  const t0 = Date.now();
   await ia("/conversations/" + await idConv(chatId) + "/ai", { method: "POST", body: JSON.stringify({ respond_pending: true }) });
-  return { ok: true, quem };
+  // (21/12) o IA365 GERA a resposta do respond_pending mas NÃO entrega no WhatsApp (casos Dafner 9828, Ruth 4228, Caio 8084).
+  // Enquanto o IA365 não corrige: pega o texto que a Bia gerou e envia pela API de disparo (o caminho que entrega).
+  // Fica registrado em funil_whats_envios como bia@alinhaface, então a sincronização não confunde com "equipe".
+  // Se um dia o IA365 voltar a entregar, desligar com o segredo BIA_REENVIO=0 (senão o paciente recebe 2 vezes).
+  if ((Deno.env.get("BIA_REENVIO") || "1") === "0") return { ok: true, quem };
+  try {
+    for (let i = 0; i < 9; i++) {
+      await espera(5000);
+      const ms: any[] = await paginas("/conversations/" + await idConv(chatId) + "/messages", 1, 10);
+      const novas = ms.filter((m: any) => m.from === "ai" && ehIdIA(m.id) && msDe(m.at) > t0 - 3000 && String(m.text || "").trim())
+        .sort((x: any, y: any) => msDe(x.at) - msDe(y.at));
+      if (!novas.length) continue;
+      const SRk = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      for (const m of novas) {
+        const texto = String(m.text).trim().slice(0, 4000);
+        await gm(`/chat/${encodeURIComponent(chatId)}/send-message`, { method: "POST", body: JSON.stringify({ message: texto }) });
+        await fetch(SB_URL + "/rest/v1/funil_whats_envios", { method: "POST",
+          headers: { apikey: SRk, Authorization: "Bearer " + SRk, "Content-Type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify({ chat_id: chatId, texto, por: "bia@alinhaface", por_nome: quem + " · reenvio" }) }).catch(() => {});
+      }
+      return { ok: true, quem, reenviadas: novas.length };
+    }
+  } catch (e) { console.log("reenvio da retomada: erro", String(e)); }
+  return { ok: true, quem, reenviadas: 0 };
 }
 const emSegundoPlano = (p: Promise<unknown>) => {
   const er = (globalThis as any).EdgeRuntime;
