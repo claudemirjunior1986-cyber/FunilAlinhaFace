@@ -1973,8 +1973,8 @@ Deno.serve(async (req) => {
           if (ehFecho(c.ultima)) continue;                                        // "👍/obrigado" não pede resposta
           if (!String(c.ultima || "").trim()) continue;                           // áudio/foto sem texto: a Bia não ouve; o Junior e a Ana são avisados (abaixo)
           const espera = Date.now() - Date.parse(c.ultima_em);
-          // regra do Junior (02/12): paciente esperando 7 min sem resposta da equipe -> a Bia assume com base na conversa
-          if (espera < 7 * 60000 || espera > 6 * 3600000) continue;
+          // regra do Junior (02/12, 21/12: 7 -> 5 min): paciente esperando 5 min sem resposta da equipe -> a Bia assume com base na conversa
+          if (espera < 5 * 60000 || espera > 6 * 3600000) continue;
           const t = await ultimaHumana(c.chat_id);
           if (t < 0) continue;                                                    // não deu para conferir
           if (t > Date.parse(c.ultima_em) - 1000) continue;                       // a equipe respondeu depois da última mensagem do paciente
