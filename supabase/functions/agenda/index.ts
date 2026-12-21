@@ -181,6 +181,16 @@ async function chatPorTelefone(tel: string): Promise<string> {
 //  - evento apagado no Google -> a ficha perde a data (e fica avisado na próxima ação);
 //  - ficha perdeu a data / foi para "perdido" / trocou de cirurgião -> o evento é apagado.
 const GUSTAVO = "gu.martins00@gmail.com";
+// (21/12) a mesma sincronização serve para mais de um médico: o Apps Script de cada um manda "medico" (gustavo | magno).
+// Fichas ligadas guardam dados.googleAgenda = chave do médico (as antigas, sem o campo, são do Gustavo).
+const AGENDAS_GOOGLE: Record<string, string> = { gustavo: GUSTAVO, magno: "magnoliberato@hotmail.com" };
+let G_MED = "gustavo", G_EMAIL = GUSTAVO, G_NOME = "Dr. Gustavo";
+function escolheAgenda(p: any) {
+  G_MED = AGENDAS_GOOGLE[String(p?.medico || "")] ? String(p.medico) : "gustavo";
+  G_EMAIL = AGENDAS_GOOGLE[G_MED];
+  G_NOME = G_MED === "gustavo" ? "Dr. Gustavo" : (MEDICOS[G_MED]?.nome || G_MED);
+}
+const daAgenda = (f: any) => f.cirurgiao_email === G_EMAIL || (!!f.dados?.googleEventId && (f.dados.googleAgenda || "gustavo") === G_MED);
 const PREFIXO_CHAT = "3F6791F13320F0B1D9489ADC800E9477-";
 function quandoSP(iso: string) {
   const f = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit",
@@ -224,28 +234,29 @@ async function salvarFicha(id: string, dados: any) {
   const r = await dbg(`funil_pacientes?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ dados }) });
   if (!r.ok) throw new Error("salvar ficha " + id + ": " + (await r.text()).slice(0, 200));
 }
-async function gravarOcupadosGustavo(ocupados: any[], de: string) {
+async function gravarOcupadosGoogle(ocupados: any[], de: string) {
   // só início e fim (sem título); substitui os bloqueios "google" do Gustavo a partir de 'de'
   const iniDe = quandoSP(de);
-  await dbg(`agenda_bloqueios?medico=eq.gustavo&motivo=eq.google&inicio=gte.${encodeURIComponent(iniDe.data + "T00:00:00")}`, { method: "DELETE" });
+  await dbg(`agenda_bloqueios?medico=eq.${G_MED}&motivo=eq.google&inicio=gte.${encodeURIComponent(iniDe.data + "T00:00:00")}`, { method: "DELETE" });
   const linhas = ocupados.filter((o: any) => o && o.inicio && o.fim).slice(0, 2000).map((o: any) => {
     const a = quandoSP(o.inicio), b = quandoSP(o.fim);
-    return { medico: "gustavo", inicio: `${a.data}T${a.hora}:00`, fim: `${b.data}T${b.hora}:00`, motivo: "google" };
+    return { medico: G_MED, inicio: `${a.data}T${a.hora}:00`, fim: `${b.data}T${b.hora}:00`, motivo: "google" };
   }).filter((l: any) => l.fim > l.inicio);
   if (linhas.length) await dbg("agenda_bloqueios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linhas) });
   return linhas.length;
 }
 async function googleSync(p: any) {
+  escolheAgenda(p);
   const eventos: any[] = Array.isArray(p.eventos) ? p.eventos : [];
   let ocupadosGravados = 0;
-  if (Array.isArray(p.ocupados) && String(p.simular || "") !== "true") { try { ocupadosGravados = await gravarOcupadosGustavo(p.ocupados, new Date().toISOString()); } catch (e) { console.error("ocupados", e); } }
+  if (Array.isArray(p.ocupados) && String(p.simular || "") !== "true") { try { ocupadosGravados = await gravarOcupadosGoogle(p.ocupados, new Date().toISOString()); } catch (e) { console.error("ocupados", e); } }
   const hoje = quandoSP(new Date().toISOString()).data;
   const de = quandoSP(p.de).data, ate = quandoSP(p.ate).data;
   const out = { criar: [] as any[], mover: [] as any[], apagar: [] as string[], fichas_atualizadas: 0, fichas_novas: 0, avisos: [] as string[] };
 
   // fichas do Gustavo + todas que já têm evento ligado
-  const rf = await dbg(`funil_pacientes?select=id,dados,cirurgiao_email&or=(cirurgiao_email.eq."${GUSTAVO}",dados->>googleEventId.not.is.null)`);
-  const fichas: any[] = rf.ok ? await rf.json() : [];
+  const rf = await dbg(`funil_pacientes?select=id,dados,cirurgiao_email&or=(cirurgiao_email.eq."${G_EMAIL}",dados->>googleEventId.not.is.null)`);
+  const fichas: any[] = (rf.ok ? await rf.json() : []).filter(daAgenda);
   const porEvento = new Map<string, any>();
   for (const f of fichas) if (f.dados.googleEventId) porEvento.set(f.dados.googleEventId, f);
   let todosNomes: any[] | null = null;
@@ -294,17 +305,17 @@ async function googleSync(p: any) {
           : titulo.replace(/alinha\s*face/ig, "").replace(/(^|\s)(1a|1º|1°|1ª|c|r|retorno|online|on-line|consulta|sem custo|dd)(?=\s|$)/ig, " ").replace(/[-–—|]+/g, " ").replace(/\s+/g, " ").trim();
         const id = "gc" + q.data.replace(/-/g, "") + "-" + (t8 || Math.random().toString(36).slice(2, 10));
         f = { id, dados: { nome: nome || "Paciente", telefone: tel || "", etapa: "lead", tratamento: "A definir", convenio: "Não sabe",
-          pagamento: "A definir", origem: "Outro", fonte: "Agenda Google (Dr. Gustavo)", opme: 0, valorProposta: 0, historico: [],
-          observacoes: "⚠ ficha criada pela agenda do Google do Dr. Gustavo; conferir nome e telefone" + (desc ? "\n" + desc.slice(0, 400) : ""),
+          pagamento: "A definir", origem: "Outro", fonte: `Agenda Google (${G_NOME})`, opme: 0, valorProposta: 0, historico: [],
+          observacoes: `⚠ ficha criada pela agenda do Google do ${G_NOME}; conferir nome e telefone` + (desc ? "\n" + desc.slice(0, 400) : ""),
           criadoEm: new Date().toISOString() } };
         nova = true;
       }
       // liga e copia o horário do Google
       const d = f.dados;
-      d.googleEventId = ev.id; d.googleQuando = `${q.data} ${q.hora}`; delete d.googleApagado;
+      d.googleEventId = ev.id; d.googleQuando = `${q.data} ${q.hora}`; d.googleAgenda = G_MED; delete d.googleApagado;
       if (/^(Consulta apagada|Paciente desmarcou)/.test(String(d.proximaAcao || ""))) { d.proximaAcao = ""; d.dataProximaAcao = ""; }
-      if (d.dataConsulta !== q.data || (d.horaConsulta || "").slice(0, 5) !== q.hora) histAdd(d, `Consulta na agenda do Google do Dr. Gustavo: ${q.data.split("-").reverse().join("/")} às ${q.hora}`);
-      d.dataConsulta = q.data; d.horaConsulta = q.hora; d.cirurgiao = GUSTAVO;
+      if (d.dataConsulta !== q.data || (d.horaConsulta || "").slice(0, 5) !== q.hora) histAdd(d, `Consulta na agenda do Google do ${G_NOME}: ${q.data.split("-").reverse().join("/")} às ${q.hora}`);
+      d.dataConsulta = q.data; d.horaConsulta = q.hora; d.cirurgiao = G_EMAIL;
       // o evento do Google só preenche a modalidade quando a ficha não tem; nunca troca Presencial por Online
       if (!d.modalidade) d.modalidade = online ? "Online" : "Presencial";
       else if (d.modalidade === "Online" && !online) d.modalidade = "Presencial";
@@ -328,12 +339,12 @@ async function googleSync(p: any) {
     const doGoogle = `${q.data} ${q.hora}`;
     const doFunil = d.dataConsulta && d.horaConsulta ? `${d.dataConsulta} ${String(d.horaConsulta).slice(0, 5)}` : "";
     const ultimo = d.googleQuando || "";
-    const valida = doFunil && f.cirurgiao_email === GUSTAVO && d.etapa !== "perdido";
+    const valida = doFunil && f.cirurgiao_email === G_EMAIL && d.etapa !== "perdido";
     if (!valida) {
       // o funil desmarcou (sem data, perdido ou outro cirurgião): apaga o evento futuro
       if (q.data >= hoje) out.apagar.push(ev.id);
       delete d.googleEventId; delete d.googleQuando;
-      histAdd(d, "Consulta tirada da agenda do Google do Dr. Gustavo (desmarcada no funil)");
+      histAdd(d, `Consulta tirada da agenda do Google do ${G_NOME} (desmarcada no funil)`);
       await salvarFicha(f.id, d); out.fichas_atualizadas++;
       continue;
     }
@@ -364,17 +375,17 @@ async function googleSync(p: any) {
     if (d.googleEventId && !vistos.has(d.googleEventId)) {
       const [gd] = String(d.googleQuando || "").split(" ");
       if (eventos.length && gd && gd >= hoje && gd >= de && gd <= ate) {
-        histAdd(d, `Consulta apagada da agenda do Google do Dr. Gustavo (era ${gd.split("-").reverse().join("/")} ${String(d.googleQuando).split(" ")[1] || ""})`);
+        histAdd(d, `Consulta apagada da agenda do Google do ${G_NOME} (era ${gd.split("-").reverse().join("/")} ${String(d.googleQuando).split(" ")[1] || ""})`);
         delete d.googleEventId; delete d.googleQuando;
         if (d.dataConsulta === gd) { d.dataConsulta = ""; d.horaConsulta = ""; }
         d.googleApagado = true;
-        d.proximaAcao = "Consulta apagada da agenda do Google do Dr. Gustavo — confirmar com o paciente / remarcar";
+        d.proximaAcao = `Consulta apagada da agenda do Google do ${G_NOME} — confirmar com o paciente / remarcar`;
         d.dataProximaAcao = hoje;
         await salvarFicha(f.id, d); out.fichas_atualizadas++;
       }
       continue;
     }
-    if (!d.googleEventId && !d.googleApagado && f.cirurgiao_email === GUSTAVO && temData && !["perdido", "noshow"].includes(d.etapa)) {
+    if (!d.googleEventId && !d.googleApagado && f.cirurgiao_email === G_EMAIL && temData && !["perdido", "noshow"].includes(d.etapa)) {
       out.criar.push(eventoDaFicha(f));
     }
   }
@@ -383,6 +394,7 @@ async function googleSync(p: any) {
 function vistosOuFuturo(f: any) { return !!f.dados.googleQuando; }
 async function googleVincular(p: any) {
   SIMULAR = false;
+  escolheAgenda(p);
   const lista: any[] = Array.isArray(p.vinculos) ? p.vinculos : [];
   let n = 0;
   for (const v of lista) {
@@ -390,8 +402,8 @@ async function googleVincular(p: any) {
     const f = r.ok ? (await r.json())[0] : null;
     if (!f) continue;
     const q = quandoSP(v.inicio);
-    f.dados.googleEventId = v.evento_id; f.dados.googleQuando = `${q.data} ${q.hora}`;
-    histAdd(f.dados, `Consulta lançada na agenda do Google do Dr. Gustavo: ${q.data.split("-").reverse().join("/")} às ${q.hora}`);
+    f.dados.googleEventId = v.evento_id; f.dados.googleQuando = `${q.data} ${q.hora}`; f.dados.googleAgenda = G_MED;
+    histAdd(f.dados, `Consulta lançada na agenda do Google do ${G_NOME}: ${q.data.split("-").reverse().join("/")} às ${q.hora}`);
     await salvarFicha(f.id, f.dados); n++;
   }
   return { ok: true, ligados: n };
@@ -637,7 +649,7 @@ Deno.serve(async (req) => {
     try { return json(await fichaParaBia(telOk(p.telefone) ? p.telefone : String(p.chat_id || "").split("@")[0])); }
     catch { return json({ ok: false, instrucao: "Não consegui consultar agora. Se a pessoa já for paciente, transfira para a equipe." }); }
   }
-  ORIGEM = /^google/.test(acao) ? "Agenda Google do Dr. Gustavo" : acao === "presencial_auto" ? "Sistema (presencial automatico)" : "Bia (WhatsApp)";
+  ORIGEM = /^google/.test(acao) ? (p.medico === "magno" ? "Agenda Google do Dr. Magno" : "Agenda Google do Dr. Gustavo") : acao === "presencial_auto" ? "Sistema (presencial automatico)" : "Bia (WhatsApp)";
   const telP = p.telefone || p.contact_phone || p.phone || String(p.chat_id || "").split("@")[0];
   const achou = await ufInteligente([p.cidade, p.estado, p.uf].filter(Boolean).join(" "), telP);
   let est = achou.uf;
