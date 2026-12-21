@@ -2048,6 +2048,65 @@ Deno.serve(async (req) => {
             + "\nA Bia não ouve áudio. Ouçam e toquem o assunto pelo painel: https://funil-alinhaface.pages.dev/painel.html");
         }
       } catch (e) { console.log("audio: erro", String(e)); }
+      // (21/12) a Bia vazou texto interno de ferramenta ("[Ferramenta ... resultado não recebido]") — casos Felipe 0532 e Lucimara 8826:
+      // avisa o Junior e a Ana na hora, porque o paciente pode ter recebido confirmação de algo que não aconteceu
+      try {
+        const VAZOU = /(\[ferramenta|resultado n[aã]o recebido|chamada com (data|campos|os dados|par[aâ]metros))/i;
+        for (const c of arr) {
+          if (c.ultima_de !== "assistant" || !c.ultima_em || Date.now() - Date.parse(c.ultima_em) > 15 * 60000) continue;
+          if (!c.tel8 || !VAZOU.test(String(c.ultima || ""))) continue;
+          const novo = await rpc("abrir_alerta", { p_tipo: "bia_frase", p_chave: "vazou:" + c.chat_id + ":" + c.ultima_em,
+            p_titulo: "Bia mandou texto interno para " + (c.nome || "paciente") + " — conferir agenda", p_detalhe: c.ultima, p_chat: c.chat_id });
+          if (novo) await avisarJuniorAna("🚨 *A Bia mandou texto interno da ferramenta para o paciente*\nPaciente: " + (c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+            + "\nA agenda pode NÃO ter registrado o que ela confirmou (marcar/desmarcar). Confiram a ficha e falem com o paciente: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("vazou: erro", String(e)); }
+      // (21/12, regra do Junior — caso Silva 9108) paciente avisou que o exame ficou pronto ou mandou login/senha do laboratório:
+      // avisa o Junior e a Ana com o cirurgião que pediu o exame, para repassarem o acesso
+      try {
+        const EXAME = /(exame|resultado|laudo|tomografia|tomo\b|resson[aâ]ncia|raio[ -]?x|rx\b|panor[aâ]mica)/i;
+        const PRONTO = /(pront[oa]s?|sa[ií](u|ram)|fiz\b|fez\b|feitos?\b|fizemos|cheg(ou|aram)|j[aá] tenho|retirei|peguei|liberad[oa]s?|dispon[ií]ve(l|is))/i;
+        const ACESSO = /(senha|login|usu[aá]rio|protocolo|c[oó]digo de acesso)/i;
+        const hdrX = { apikey: SR, Authorization: "Bearer " + SR };
+        for (const c of arr) {
+          if (c.ultima_de !== "user" || !c.ultima_em || Date.now() - Date.parse(c.ultima_em) > 10 * 60000) continue;
+          if (!c.tel8 || foraS.has(c.tel8)) continue;
+          const t = String(c.ultima || "");
+          const pronto = EXAME.test(t) && PRONTO.test(t), acesso = ACESSO.test(t);
+          if (!pronto && !acesso) continue;
+          const fr = await fetch(SB_URL + `/rest/v1/funil_pacientes?select=id,dados,cirurgiao_email&dados->>telefone=like.*${c.tel8}&order=atualizado_em.desc&limit=1`, { headers: hdrX }).then((r) => r.ok ? r.json() : []);
+          const f = fr[0];
+          if (acesso && !pronto && !f) continue;                                   // "senha" solta de quem não é paciente: ignora
+          let cir = "";
+          if (f?.cirurgiao_email) {
+            const pf = await fetch(SB_URL + `/rest/v1/perfis?select=nome&email=eq.${encodeURIComponent(f.cirurgiao_email)}&limit=1`, { headers: hdrX }).then((r) => r.ok ? r.json() : []);
+            cir = pf[0]?.nome || f.cirurgiao_email;
+          }
+          const tipo = acesso ? "acesso" : "pronto";
+          const novo = await rpc("abrir_alerta", { p_tipo: "exame_pronto", p_chave: "exame-" + tipo + ":" + c.chat_id + ":" + new Date().toISOString().slice(0, 10),
+            p_titulo: (acesso ? "Acesso do exame de " : "Exame pronto de ") + (f?.dados?.nome || c.nome || "paciente") + (cir ? " — repassar para " + cir : ""),
+            p_detalhe: acesso ? "Paciente mandou o acesso do laboratório (ver na conversa)" : t.slice(0, 300), p_chat: c.chat_id, p_paciente: f?.id || null });
+          if (novo) await avisarJuniorAna((acesso ? "🔑 *Paciente mandou o acesso do exame*" : "🧪 *Paciente avisou que o exame ficou pronto*")
+            + "\nPaciente: " + (f?.dados?.nome || c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")"
+            + (cir ? "\nCirurgião que pediu: " + cir : "")
+            + (acesso ? "\nO login/senha está na conversa. Repassem para o cirurgião analisar." : "\nMensagem: \"" + t.slice(0, 200) + "\"\nA Bia já pediu o login e a senha do laboratório.")
+            + "\nPainel: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("exame_pronto: erro", String(e)); }
+      // (21/12) Bia PARADA: 2 ou mais pacientes esperando resposta dela ao mesmo tempo (ex.: créditos da Anthropic acabaram, 19–20/12)
+      try {
+        const esperando = arr.filter((c: any) => !c.humano && c.tel8 && !foraS.has(c.tel8) && c.ultima_de === "user" && c.ultima_em
+          && String(c.ultima || "").trim() && !ehFecho(c.ultima)
+          && Date.now() - Date.parse(c.ultima_em) > 8 * 60000 && Date.now() - Date.parse(c.ultima_em) < 3 * 3600000);
+        if (esperando.length >= 2) {
+          const bloco = new Date().toISOString().slice(0, 13).replace(/T(\d\d)/, (_m: string, h: string) => "T" + String(Math.floor(+h / 3) * 3).padStart(2, "0"));
+          const novo = await rpc("abrir_alerta", { p_tipo: "bia_parada", p_chave: "bia_parada:" + bloco,
+            p_titulo: "Bia parada: " + esperando.length + " pacientes sem resposta", p_detalhe: esperando.map((c: any) => c.nome || c.tel8).join(", "), p_chat: null });
+          if (novo) await avisarJuniorAna("🚨 *Bia parada?* " + esperando.length + " pacientes estão esperando resposta dela há mais de 8 min:\n"
+            + esperando.slice(0, 6).map((c: any) => "• " + (c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")").join("\n")
+            + "\nConfiram primeiro o saldo da Anthropic (console.anthropic.com → Billing). Se estiver ok, testem a Bia na aba Teste do IA365.");
+        }
+      } catch (e) { console.log("bia_parada: erro", String(e)); }
       // régua do exame (071): o paciente respondeu à pergunta do exame → marca na ficha (a régua para) e avisa o Junior e a Ana.
       // A Bia já responde com a solução do motivo, pelo comportamento dela.
       try {
