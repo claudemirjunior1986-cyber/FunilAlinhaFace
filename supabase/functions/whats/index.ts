@@ -554,11 +554,11 @@ async function vigiar(arr: any[], fora: Set<string>) {
     res.canal = st.conectado === null ? (caiu ? "suspeito" : "sem_dado") : (st.conectado ? "conectado" : "desconectado");
     if (caiu) {
       const novo = await rpc("abrir_alerta", { p_tipo: "canal", p_chave: "canal2", p_titulo: "WhatsApp da Bia parece desconectado", p_detalhe: detalhe });
-      if (novo) await avisarJuniorAna("⚠️ *WhatsApp da Bia pode ter caído.*\n" + detalhe);
+      // (23/12, pedido do Junior) sem mensagem no WhatsApp: fica só o alerta no painel
+      void novo;
     } else {
       const desde = await rpc("fechar_alerta", { p_chave: "canal2" });
-      if (desde) await avisarJuniorAna("✅ *WhatsApp da Bia voltou a funcionar.*\nEle estava fora desde " + horaBR(new Date(desde))
-        + ".\nMensagens que pacientes mandaram nesse período podem não ter chegado à Bia — vale olhar o celular do canal.");
+      void desde;   // (23/12) sem mensagem no WhatsApp
     }
   }
   if (res.canal === "desconectado" || res.canal === "suspeito") return res;   // com o canal fora, o resto não faz sentido
@@ -2160,9 +2160,7 @@ Deno.serve(async (req) => {
           const bloco = new Date().toISOString().slice(0, 13).replace(/T(\d\d)/, (_m: string, h: string) => "T" + String(Math.floor(+h / 3) * 3).padStart(2, "0"));
           const novo = await rpc("abrir_alerta", { p_tipo: "bia_parada", p_chave: "bia_parada:" + bloco,
             p_titulo: "Bia parada: " + esperando.length + " pacientes sem resposta", p_detalhe: esperando.map((c: any) => c.nome || c.tel8).join(", "), p_chat: null });
-          if (novo) await avisarJuniorAna("🚨 *Bia parada?* " + esperando.length + " pacientes estão esperando resposta dela há mais de 8 min:\n"
-            + esperando.slice(0, 6).map((c: any) => "• " + (c.nome || "sem nome") + " · (" + c.tel8.slice(0, 4) + "-" + c.tel8.slice(4) + ")").join("\n")
-            + "\nConfiram primeiro o saldo da Anthropic (console.anthropic.com → Billing). Se estiver ok, testem a Bia na aba Teste do IA365.");
+          void novo;   // (23/12, pedido do Junior) sem mensagem no WhatsApp: fica só o alerta no painel
         }
       } catch (e) { console.log("bia_parada: erro", String(e)); }
       // régua do exame (071): o paciente respondeu à pergunta do exame → marca na ficha (a régua para) e avisa o Junior e a Ana.
