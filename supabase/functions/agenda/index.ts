@@ -586,13 +586,34 @@ async function estadoPorTelefone(tel: string): Promise<string> {
   if (d.length >= 12 && d.startsWith("55")) return DDD_UF[d.slice(2, 4)] || "";
   return "";
 }
+// primeiro nome "chamável" a partir do nome do perfil do WhatsApp ou da ficha (23/12: a Bia não recebe o nome do perfil do IA365)
+const NAO_NOME = new Set(["sem","nome","familia","família","clinica","clínica","dr","dra","doutor","doutora","sr","sra","mae","mãe","pai","amor","vida","oficial","studio","loja","store","contato","cliente","paciente","whatsapp","business","the","eu","meu","minha","deus","jesus","fe","fé","advogado","advogada","consultorio","consultório","atendimento","empresa","bebe","bebê","boss","filho","filha","tia","tio","vo","vó","vô"]);
+function primeiroNome(n: string): string {
+  const w = String(n || "").normalize("NFC").replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/)[0] || "";
+  if (w.length < 2 || w.length > 20 || NAO_NOME.has(w.toLowerCase())) return "";
+  if (/^(.)\1+$/i.test(w)) return "";
+  return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+}
+async function nomeDoWhats(t8: string): Promise<string> {
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/funil_whats?select=nome&tel8=eq.${t8}&order=ultima_em.desc.nullslast&limit=1`, { headers: { apikey: SR, Authorization: `Bearer ${SR}` } });
+    return r.ok ? String((await r.json())[0]?.nome || "") : "";
+  } catch { return ""; }
+}
+const INSTR_NOME = (n: string) => n
+  ? `Chame a pessoa de ${n} desde a primeira mensagem e NÃO pergunte o nome (pergunte só a cidade, se faltar).`
+  : "O perfil não tem um nome de pessoa: se precisar, pergunte como pode chamar.";
 async function fichaParaBia(telefone: string) {
   const t8 = String(telefone || "").replace(/\D/g, "").slice(-8);
   if (t8.length < 8) return { ok: false, motivo: "sem_telefone", instrucao: "Não identifiquei o número desta conversa. Siga o atendimento normal; se a pessoa já for paciente, transfira para a equipe." };
   const r = await dbg(`funil_pacientes?select=id,dados,cirurgiao_email,atualizado_em&dados->>telefone=like.*${t8}&order=atualizado_em.desc&limit=5`);
   const fs = (r.ok ? await r.json() : []).filter((f: any) => String(f.dados?.demo || "") !== "true");
-  if (!fs.length) return { ok: true, encontrado: false, instrucao: "Não há ficha deste número no funil: é um contato novo. Siga a apresentação e o roteiro normal." };
-  const d = fs[0].dados || {};
+  const nomeW = await nomeDoWhats(t8);
+  const d0 = fs[0]?.dados || {};
+  const chamar = primeiroNome(d0.nome && !/^sem nome$/i.test(d0.nome) ? d0.nome : "") || primeiroNome(nomeW);
+  if (!fs.length || (d0.etapa === "triagem" && !d0.dataConsulta)) return { ok: true, encontrado: false, chamar_de: chamar,
+    instrucao: "Não há atendimento deste número no funil: é um contato novo. Siga a apresentação e o roteiro normal. " + INSTR_NOME(chamar) };
+  const d = d0;
   const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
   const consulta = d.dataConsulta ? {
     data: dataBR(d.dataConsulta), hora: d.horaConsulta || "", modalidade: d.modalidade || "", local: d.modalidade === "Presencial" ? (d.local || "") : "on-line (o link chega 30 min antes)",
@@ -611,10 +632,10 @@ async function fichaParaBia(telefone: string) {
   }
   const cirurgia = d.dataCirurgia ? { data: dataBR(d.dataCirurgia), hospital: d.hospital || "" } : null;
   return {
-    ok: true, encontrado: true,
+    ok: true, encontrado: true, chamar_de: chamar,
     paciente: { nome: d.nome || "", etapa: ETAPA_BIA[d.etapa] || d.etapa || "", cirurgiao: medicoPorEmail(fs[0].cirurgiao_email || d.cirurgiao) || "",
       convenio: d.nomeConvenio || (d.convenio === "Sim" ? "tem convênio" : d.convenio === "Não" ? "particular" : ""), consulta, exames, voucher, cirurgia },
-    instrucao: "Esta é a ficha do PRÓPRIO paciente desta conversa. Use só para responder o que ele perguntou, com naturalidade, sem dizer que consultou ficha ou sistema. "
+    instrucao: INSTR_NOME(chamar) + " Esta é a ficha do PRÓPRIO paciente desta conversa. Use só para responder o que ele perguntou, com naturalidade, sem dizer que consultou ficha ou sistema. "
       + "Não dê diagnóstico, opinião clínica, valores ou previsão de autorização: isso é com o cirurgião ou a equipe. "
       + "Se a pergunta depender de algo que não está aqui (resultado de exame, valor, documento do convênio, data de cirurgia ainda não marcada), diga que vai passar para a equipe e transfira.",
   };
