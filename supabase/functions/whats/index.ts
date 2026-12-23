@@ -161,18 +161,134 @@ async function numeroQueOPacienteUsa(to: string): Promise<string> {
     return curto ? curto.n : to;
   } catch { return to; }
 }
+// corpo.manual = true: mensagem que alguém da equipe escreveu (nunca é barrada).
+// Toda mensagem automática passa pela trava (23/12/2026, caso Eliana, final 5484): não repete a mesma mensagem
+// para o mesmo número em 20 h e, nas campanhas (régua, pesquisa, retomadas, convites), não escreve para quem disse
+// que não quer seguir. Quando barra, devolve { pulado: motivo } em vez de enviar.
 async function ia365(tel: string, corpo: Record<string, unknown>) {
   const k = Deno.env.get("IA365_API_KEY");
   if (!k) throw new Error("sem_chave");
+  const { manual, campanha, ...envio } = corpo as any;
   const to = await numeroQueOPacienteUsa(telBR(tel));
   if (to.length < 12) throw new Error("telefone inválido");
+  const automatica = !manual;
+  if (automatica) {
+    const motivo = await travaAutomatica(to, envio, !!campanha || ehCampanha(envio.authorName));
+    if (motivo) return { pulado: motivo };
+  }
   const r = await fetch(IA365_URL, { method: "POST", headers: { "x-api-key": k, "Content-Type": "application/json" },
-    body: JSON.stringify({ to, ...corpo }) });
+    body: JSON.stringify({ to, ...envio }) });
   const txt = await r.text();
   if (!r.ok) throw new Error("IA365 " + r.status + ": " + txt.slice(0, 200));
+  if (automatica) await registrarAuto(to, envio, null);
   try { return txt ? JSON.parse(txt) : null; } catch { return txt; }
 }
-const ia365Texto = (tel: string, texto: string) => ia365(tel, { type: "text", text: texto.slice(0, 4000) });
+const foiPulado = (r: any) => !!(r && typeof r === "object" && r.pulado);
+
+// ---------- trava das mensagens automáticas (23/12/2026) ----------
+const ehCampanha = (autor: unknown) => /^Bia \((pesquisa|retomada|remarcar falta)\)$/.test(String(autor || ""));
+const normalizaTexto = (s: unknown) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, " ").trim().slice(0, 600);
+async function chaveEnvio(envio: any) {
+  const base = normalizaTexto(envio.text || envio.caption || "") + "|" + String(envio.mediaUrl || "").split("?")[0];
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(base)));
+  return [...h.slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function registrarAuto(to: string, envio: any, pulado: string | null) {
+  try {
+    await dbs("funil_envios_auto", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
+      tel8: to.slice(-8), chave: await chaveEnvio(envio), tipo: String(envio.authorName || "automática").slice(0, 60),
+      texto: String(envio.text || envio.caption || envio.fileName || "").slice(0, 500), pulado }) });
+  } catch { /* só registro */ }
+}
+// frases de quem não quer seguir (a IA confirma antes de desligar as mensagens)
+const RECUSA = /\b(n[aã]o\s+(vou\s+|irei\s+)?(quero|querer|tenho\s+(mais\s+)?interesse|preciso\s+mais|tenho\s+condi[cç](a|o)es)|n[aã]o\s+vou\s+(seguir|continuar|fazer|operar|dar\s+continuidade)|desist[iou]\w*|sem\s+interesse|perdi\s+o\s+interesse|para(r)?\s+de\s+(me\s+)?(mandar|enviar|chamar|mensagem)|n[aã]o\s+(me\s+)?(mande|mandem|envie|enviem|chame|chamem)\s+mais|me\s+tir(a|e|em)\s+da\s+lista|n[aã]o\s+(tenho|estou\s+com)\s+(dinheiro|condi[cç](a|o)es)|fiquei\s+sem\s+(di[aá]ria|dinheiro|condi[cç](a|o)es|emprego|plano))/i;
+const SYS_RECUSA = "Você analisa mensagens de pacientes da Alinha Face (avaliação com cirurgião bucomaxilofacial). "
+  + "Decida se o paciente deixou claro que NÃO quer seguir com o atendimento/tratamento agora ou que não quer mais receber mensagens "
+  + "(ex.: 'não vou querer', 'desisti', 'fiquei sem dinheiro, não posso', 'para de mandar mensagem'). "
+  + "NÃO é recusa: dúvida, 'vou pensar', pedido de remarcar, recusa de um horário específico, 'não quero cirurgia agora mas quero avaliar', ou recusa de outra coisa (ex.: não quer o horário da manhã). "
+  + "Chame OBRIGATORIAMENTE a ferramenta registrar.";
+const SCHEMA_RECUSA = { type: "object", properties: { recusou: { type: "boolean" }, frase: { type: "string" }, motivo: { type: "string" } }, required: ["recusou"] };
+async function recusaConfirmada(trecho: string): Promise<{ recusou: boolean; frase: string; motivo: string }> {
+  const x = await claudeJSON(SYS_RECUSA, "MENSAGENS (P = paciente, B = Bia, E = equipe):\n" + trecho.slice(-3000), SCHEMA_RECUSA, 400);
+  return { recusou: x.recusou === true, frase: String(x.frase || "").slice(0, 200), motivo: String(x.motivo || "").slice(0, 200) };
+}
+async function marcarNaoContatar(t8: string, frase: string, motivo: string) {
+  const em = new Date().toISOString();
+  await dbs("funil_whats?tel8=eq." + t8, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ nao_contatar_em: em, nao_contatar_frase: frase.slice(0, 200) }) });
+  const fs: any[] = await dbs(`funil_pacientes?select=id,dados&dados->>telefone=like.*${t8}`).then((r) => r.ok ? r.json() : []);
+  for (const f of fs) {
+    const d = f.dados || {};
+    if (d.naoContatar?.em) continue;
+    const novo = { ...d, naoContatar: { em, frase: frase.slice(0, 200), motivo: motivo.slice(0, 200) }, atualizadoEm: em,
+      historico: [...(Array.isArray(d.historico) ? d.historico : []), { data: em.slice(0, 10), por: "Sistema",
+        texto: "Paciente disse que não quer seguir (\"" + frase.slice(0, 120) + "\"). Mensagens automáticas desligadas; a equipe ainda pode falar com ele." }] };
+    await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Sistema (não contatar)" }, body: JSON.stringify({ dados: novo }) });
+  }
+}
+async function desmarcarNaoContatar(t8: string, frase: string) {
+  await dbs("funil_whats?tel8=eq." + t8, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ nao_contatar_em: null, nao_contatar_frase: null }) });
+  const fs: any[] = await dbs(`funil_pacientes?select=id,dados&dados->>telefone=like.*${t8}&dados->naoContatar=not.is.null`).then((r) => r.ok ? r.json() : []);
+  const em = new Date().toISOString();
+  for (const f of fs) {
+    const d = { ...(f.dados || {}) }; delete d.naoContatar;
+    d.historico = [...(Array.isArray(d.historico) ? d.historico : []), { data: em.slice(0, 10), por: "Sistema", texto: "Paciente voltou a querer seguir (\"" + frase.slice(0, 120) + "\"). Mensagens automáticas religadas." }];
+    d.atualizadoEm = em;
+    await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Sistema (não contatar)" }, body: JSON.stringify({ dados: d }) });
+  }
+}
+// erro da automação que a trava evitou: vira aprendizado (aparece em 🧠 Aprendizados da Bia)
+async function aprendizadoDaTrava(t8: string, o_que: string, como: string, trecho = "") {
+  try {
+    const cw: any[] = await dbs("funil_whats?select=chat_id&tel8=eq." + t8 + "&order=ultima_em.desc&limit=1").then((r) => r.ok ? r.json() : []);
+    await dbs("funil_bia_aprendizados", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
+      dia: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()), chat_id: cw[0]?.chat_id || null,
+      categoria: "Mensagem automática indevida", o_que_aconteceu: o_que.slice(0, 400), trecho: trecho.slice(0, 300), como_deveria: como.slice(0, 600) }) });
+  } catch { /* só registro */ }
+}
+// mensagens recentes do paciente (todas as conversas do número). Erro de leitura sobe: a campanha espera a próxima rodada.
+async function conversaParaTrava(to: string) {
+  const ids: string[] = await dbs(`funil_whats?select=chat_id&tel8=eq.${to.slice(-8)}&order=ultima_em.desc&limit=3`).then((r) => r.ok ? r.json() : [])
+    .then((a: any[]) => a.map((x) => String(x.chat_id)));
+  if (!ids.length) ids.push(to);
+  const ms: any[] = [];
+  for (const id of ids) {
+    const v = await gm(`/chat/${encodeURIComponent(id)}/messages?page=1&pageSize=40`);
+    if (Array.isArray(v)) ms.push(...v.map(mensagem).filter(Boolean));
+  }
+  return ms.sort((a: any, b: any) => String(a.em).localeCompare(String(b.em)));
+}
+async function travaAutomatica(to: string, envio: any, campanha: boolean): Promise<string | null> {
+  const t8 = to.slice(-8);
+  // 1) a mesma mensagem para o mesmo número nas últimas 20 h (fichas duplicadas, agendador rodando 2 vezes…)
+  try {
+    const chave = await chaveEnvio(envio);
+    const desde = new Date(Date.now() - 20 * 3600e3).toISOString();
+    const r = await dbs(`funil_envios_auto?select=id&tel8=eq.${t8}&chave=eq.${chave}&pulado=is.null&em=gte.${desde}&limit=1`);
+    if (r.ok && ((await r.json()) as any[]).length) { await registrarAuto(to, envio, "repetida"); return "repetida"; }
+  } catch { /* sem a tabela: segue */ }
+  if (!campanha) return null;
+  // 2) campanha para quem já disse que não quer
+  const fl: any[] = await dbs(`funil_whats?select=nao_contatar_frase&tel8=eq.${t8}&nao_contatar_em=not.is.null&limit=1`).then((r) => r.ok ? r.json() : []).catch(() => []);
+  if (fl.length) { await registrarAuto(to, envio, "nao_quer"); return "nao_quer"; }
+  const ms = await conversaParaTrava(to);   // falhou a leitura: erro sobe e a mensagem fica para a próxima rodada
+  const limite = Date.now() - 60 * 86400e3;
+  const cands = ms.filter((m: any) => m.de === "paciente" && Date.parse(m.em) > limite && RECUSA.test(String(m.texto || m.transcricao || "")));
+  if (!cands.length) return null;
+  const ultimaRecusa = cands[cands.length - 1];
+  // depois da recusa o paciente voltou a conversar? a IA lê tudo a partir da recusa
+  const desdeRecusa = ms.filter((m: any) => String(m.em) >= String(ultimaRecusa.em));
+  const antes = ms.filter((m: any) => String(m.em) < String(ultimaRecusa.em)).slice(-6);
+  const trecho = linhasConversa([...antes, ...desdeRecusa]);
+  const x = await recusaConfirmada(trecho + "\n\n(Pergunta: considerando também o que veio DEPOIS, o paciente continua sem querer seguir?)");
+  if (!x.recusou) return null;
+  await marcarNaoContatar(t8, x.frase || String(ultimaRecusa.texto || ""), x.motivo);
+  await registrarAuto(to, envio, "nao_quer");
+  await aprendizadoDaTrava(t8, "Mensagem automática (" + String(envio.authorName || "campanha") + ") ia sair para paciente que já tinha dito que não quer seguir. A trava barrou.",
+    "Quando o paciente diz que não quer seguir, a Bia agradece, deixa a porta aberta e nenhuma mensagem automática sai mais para ele.", String(ultimaRecusa.texto || ""));
+  return "nao_quer";
+}
+const ia365Texto = (tel: string, texto: string) => ia365(tel, { manual: true, type: "text", text: texto.slice(0, 4000) });   // só a equipe usa ("iniciar")
 
 // ---------- Claude direto (Anthropic) — substitui o agente "Resumo de Consultas" do GPT Maker (02/12/2026) ----------
 // Chave no segredo ANTHROPIC_API_KEY (conta da Alinha Face no console da Anthropic).
@@ -390,7 +506,13 @@ async function processarAvisos() {
     try {
       const tel = telBR(a.telefone);
       const t8 = tel.slice(-8);
-      await ia365(tel, { type: "text", text: String(a.texto || "").slice(0, 4000), pauseAI: !doPaciente, authorName: String(a.tipo || "").startsWith("lembrete") ? "Lembrete automático" : "Aviso automático" });
+      // campanha (régua do exame, opinião, convites): não vai para quem disse que não quer seguir (23/12/2026)
+      const campanhaAviso = String(a.tipo || "").startsWith("regua_") && a.tipo !== "regua_exame_feito";
+      const env = await ia365(tel, { campanha: campanhaAviso, type: "text", text: String(a.texto || "").slice(0, 4000), pauseAI: !doPaciente, authorName: String(a.tipo || "").startsWith("lembrete") ? "Lembrete automático" : "Aviso automático" });
+      if (foiPulado(env)) {
+        await db("funil_avisos_medico?id=eq." + a.id, { method: "PATCH", body: JSON.stringify({ situacao: "substituido", erro: "não enviado: " + (env.pulado === "repetida" ? "mesma mensagem já enviada a este número nas últimas 20 h" : "paciente disse que não quer seguir") }) });
+        continue;
+      }
       const cw = await db("funil_whats?select=chat_id&tel8=eq." + t8 + "&limit=1");
       const chatId: string | null = cw.ok ? ((await cw.json())[0]?.chat_id || null) : null;
       if (chatId) {
@@ -401,6 +523,7 @@ async function processarAvisos() {
       enviados++;
     } catch (e) {
       if (String((e as Error).message) === "sem_chave") return { ok: false, erro: "falta o segredo IA365_API_KEY", enviados };   // não gasta tentativas
+      if (/limite de leituras/.test(String((e as Error).message))) continue;   // a trava não conseguiu ler a conversa: tenta na próxima rodada
       const n = (a.tentativas || 0) + 1;
       await db("funil_avisos_medico?id=eq." + a.id, { method: "PATCH",
         body: JSON.stringify({ tentativas: n, erro: String((e as Error).message || e).slice(0, 300), situacao: n >= 5 ? "erro" : "fila" }) });
@@ -1123,7 +1246,7 @@ async function perguntarIA(_ctx: string, prompt: string): Promise<string> {
 // ---------- auditoria da Bia (02/12/2026): lê conversas reais e aponta os erros dela (Claude) ----------
 const CATEGORIAS_BIA = ["Repetiu pergunta ou ignorou o paciente", "Horários soltos ou pediu e-mail", "Informação errada",
   "Apresentação ou quiz na hora errada", "Transferiu sem necessidade", "Não transferiu quando devia", "Falou de sistema ou instrução interna",
-  "Prometeu o que não pode", "Perdeu o agendamento", "Mensagem longa ou robótica", "Não soube responder (falta conhecimento)", "Outro"];
+  "Prometeu o que não pode", "Perdeu o agendamento", "Mensagem longa ou robótica", "Não soube responder (falta conhecimento)", "Mensagem automática indevida", "Outro"];
 const SYS_AUDITORIA = "Você audita o atendimento da Bia, assistente de WhatsApp da Alinha Face (cirurgia bucomaxilofacial). "
   + "Recebe o COMPORTAMENTO (regras) da Bia e várias conversas reais (P = paciente, B = Bia, E = equipe humana/avisos). "
   + "Aponte só erros reais da Bia, com impacto no paciente ou no agendamento: repetir pergunta já respondida, ignorar o que o paciente disse, "
@@ -1131,6 +1254,8 @@ const SYS_AUDITORIA = "Você audita o atendimento da Bia, assistente de WhatsApp
   + "transferir sem necessidade, não transferir quando devia, falar de sistema/erro/instrução, mensagem longa ou robótica, prometer o que não pode, "
   + "responder o cirurgião ou a equipe, perguntar cidade no lead de implante, oferecer lista de horários em vez de faixa, "
   + "não saber responder uma pergunta do paciente (anote a pergunta e qual resposta a Bia deveria ter dado). "
+  + "Também aponte, na categoria \"Mensagem automática indevida\", mensagem automática do sistema (Lembrete/Aviso automático, Bia (pesquisa), Bia (retomada), régua do exame, pedido de opinião) "
+  + "que saiu para quem já tinha dito que não quer seguir, que repetiu a mesma mensagem, ou que não combinava com o que o paciente já tinha falado (no como_deveria, diga qual regra o sistema deveria seguir). "
   + "Responda SÓ um JSON: {\"achados\":[{\"conversa\":\"C3\",\"categoria\":\"...\",\"o_que_aconteceu\":\"1 frase\",\"trecho\":\"citação curta, sem nomes nem telefones\",\"como_deveria\":\"resposta ideal da Bia, pronta\"}],\"boas\":[\"C5\"]}. "
   + "Sem nomes de pacientes nem telefones. No máximo 3 achados por conversa.";
 async function comportamentoBia() {
@@ -1273,6 +1398,23 @@ async function webhookIA365(p: any) {
     linha.criado_em = new Date().toISOString();
     await dbs("funil_whats", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(linha) });
   }
+  // 23/12/2026: o paciente disse que não quer seguir? desliga as mensagens automáticas na hora.
+  // Se ele estava desligado e voltou a querer, religa. A IA confirma (a frase sozinha pode enganar).
+  if (p.event === "message.created" && m?.from === "customer" && t8.length === 8) {
+    const txt = String(m.text || m.transcription || "").trim();
+    if (txt) {
+      try {
+        const fl: any[] = await dbs(`funil_whats?select=nao_contatar_em&tel8=eq.${t8}&nao_contatar_em=not.is.null&limit=1`).then((r) => r.ok ? r.json() : []);
+        if (!fl.length && RECUSA.test(txt)) {
+          const x = await recusaConfirmada("P: " + txt);
+          if (x.recusou) await marcarNaoContatar(t8, x.frase || txt, x.motivo);
+        } else if (fl.length && !RECUSA.test(txt) && /\b(quero|vamos|bora|retomar|continuar|seguir|agendar|marcar|remarcar|consulta|exame|sim)\b/i.test(txt)) {
+          const x = await recusaConfirmada("P (antes): disse que não queria seguir\nP (agora): " + txt + "\n\n(Pergunta: com a mensagem de AGORA, o paciente ainda NÃO quer seguir? recusou=false se ele voltou a querer.)");
+          if (!x.recusou) await desmarcarNaoContatar(t8, txt);
+        }
+      } catch { /* a trava confere de novo antes de cada campanha */ }
+    }
+  }
   return { ok: true, conversa: c.id, nova: !existe };
 }
 
@@ -1328,7 +1470,8 @@ async function reengajar(p: any) {
     const msg = String(d.texto).replace(/\*/g, "").trim().slice(0, 600);
     if (p.simular) { out.puladas.push("simulado: " + msg.slice(0, 80)); continue; }
     try {
-      await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      const env = await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      if (foiPulado(env)) { out.puladas.push("trava: " + env.pulado); await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ reengajes: 2, reengaje_em: agora.toISOString() }) }); continue; }
       await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" },
         body: JSON.stringify({ reengajes: (conversaSeguiu ? 0 : n) + 1, reengaje_em: agora.toISOString(), ultima: msg.slice(0, 160), ultima_de: "assistant", ultima_em: agora.toISOString() }) });
       await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w.chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada)" }) });
@@ -1369,7 +1512,8 @@ async function retomadaHorario(p: any) {
     out.lista.push({ nome: fi?.dados?.nome || w.nome, tel8: so8(tel), oferta_em: w.ultima_em, msg });
     if (p.simular) continue;
     try {
-      await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      const env = await ia365(tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      if (foiPulado(env)) { await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ retomada_horario_em: agora.toISOString() }) }); continue; }
       await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" },
         body: JSON.stringify({ retomada_horario_em: agora.toISOString(), ultima: msg.slice(0, 160), ultima_de: "assistant", ultima_em: agora.toISOString() }) });
       await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w.chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada do horário)" }) });
@@ -1563,7 +1707,12 @@ async function recuperarFaltosos(p: any) {
     const msg = String(x.texto).replace(/\*/g, "").trim().slice(0, 600);
     if (p.simular) { out.puladas.push("simulado: " + msg.slice(0, 90)); continue; }
     try {
-      await ia365(tel, { type: "text", text: msg, authorName: "Bia (remarcar falta)" });
+      const env = await ia365(tel, { type: "text", text: msg, authorName: "Bia (remarcar falta)" });
+      if (foiPulado(env)) {
+        novo.retomadasFalta = [...(Array.isArray(d.retomadasFalta) ? d.retomadasFalta : []), { consulta: d.dataConsulta, em: hoje, pulou: "trava: " + env.pulado }, { consulta: d.dataConsulta, em: hoje, pulou: "-" }];
+        await dbs("funil_pacientes?id=eq." + encodeURIComponent(f.id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dados: novo }) });
+        out.puladas.push("trava: " + env.pulado); continue;
+      }
       novo.retomadasFalta = [...(Array.isArray(d.retomadasFalta) ? d.retomadasFalta : []), { consulta: d.dataConsulta, em: hoje, texto: msg }];
       novo.historico = [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje, por: "Bia", texto: "Mensagem para remarcar a consulta perdida (" + (feitas.length + 1) + "ª): " + msg.slice(0, 140) }];
       novo.atualizadoEm = new Date().toISOString();
@@ -1598,6 +1747,7 @@ async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: st
       if (w && dias(w.ultima_em) < 14) continue;
       if (d.pesquisaParadoEm && dias(d.pesquisaParadoEm) < 90) continue;
       if (d.reguaExame?.d4 && dias(d.reguaExame.d4) < 60) continue;   // já está na régua do exame (071)
+      if (d.naoContatar?.em) continue;                                  // disse que não quer seguir (23/12/2026)
     }
     out.candidatos.push({ id: f.id, nome: d.nome, tel: t8.slice(-4) });
   }
@@ -1610,8 +1760,13 @@ async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: st
     if (p.simular) { out.puladas.push("simulado: " + (nome || "(sem nome)") + " " + c.tel); continue; }
     try {
       const tel = String(d.telefone || "").replace(/\D/g, "");
-      await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (pesquisa)" });
+      const env = await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (pesquisa)" });
       const hoje = new Date().toISOString();
+      if (foiPulado(env)) {
+        // marca como feita para não tentar todo dia (a trava já desligou as automáticas de quem não quer)
+        await dbs("funil_pacientes?id=eq." + encodeURIComponent(c.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Bia (pesquisa)" }, body: JSON.stringify({ dados: { ...d, pesquisaParadoEm: hoje } }) });
+        out.puladas.push("trava " + c.tel + ": " + env.pulado); continue;
+      }
       const novo = { ...d, pesquisaParadoEm: hoje, atualizadoEm: hoje,
         historico: [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje.slice(0, 10), por: "Bia", texto: "Pesquisa de quem parou enviada (por que não seguiu adiante)." }] };
       await dbs("funil_pacientes?id=eq." + encodeURIComponent(c.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Bia (pesquisa)" }, body: JSON.stringify({ dados: novo }) });
@@ -1620,6 +1775,77 @@ async function pesquisaParados(p: { simular?: boolean; limite?: number; ids?: st
       out.enviadas++;
       await new Promise((r) => setTimeout(r, 1500));
     } catch (e) { out.puladas.push("erro " + c.tel + ": " + String((e as Error).message).slice(0, 60)); }
+  }
+  return out;
+}
+
+// ---------- 23/12/2026: fichas duplicadas do mesmo paciente (com e sem o 9º dígito, ficha feita à mão, etc.) ----------
+// Junta na ficha mais avançada no funil: o que estiver vazio nela é completado pela outra, e os históricos se somam.
+// A outra NÃO é apagada: vai para "Encerrado" com o motivo "Ficha duplicada", fica ligada à principal e sai de todas as
+// mensagens automáticas. Grupos em que as duas fichas têm consulta futura ou evento no Google ficam para a equipe decidir.
+const ORDEM_ETAPA = ["perdido", "noshow", "", "triagem", "lead", "agendou", "compareceu", "exames_sol", "exames_ok", "retorno", "proposta",
+  "docs_conv", "autorizacao", "autorizado", "cir_marcada", "cir_feita", "posop"];
+const rankEtapa = (e: unknown) => Math.max(0, ORDEM_ETAPA.indexOf(String(e || "")));
+async function unificarFichas(p: { simular?: boolean; limite?: number } = {}) {
+  const out: any = { simular: p.simular !== false, grupos: 0, unidas: 0, para_equipe: [] as string[], feitas: [] as string[] };
+  const todas: any[] = [];
+  for (let de = 0; ; de += 1000) {
+    const arr: any[] = await dbs(`funil_pacientes?select=id,dados,atualizado_em&order=atualizado_em.desc&offset=${de}&limit=1000`).then((r) => r.ok ? r.json() : []);
+    todas.push(...arr);
+    if (arr.length < 1000) break;
+  }
+  const G = new Map<string, any[]>();
+  for (const f of todas) {
+    const d = f.dados || {};
+    if (String(d.demo || "") === "true" || d.duplicadaDe) continue;
+    const tel = digitos(d.telefone);
+    if (tel.length < 10 || /@lid/.test(String(d.telefone || ""))) continue;
+    const t8 = tel.slice(-8);
+    if (!G.has(t8)) G.set(t8, []);
+    G.get(t8)!.push(f);
+  }
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  for (const [t8, fs] of G) {
+    if (fs.length < 2) continue;
+    out.grupos++;
+    if (out.unidas >= (p.limite || 50)) break;
+    fs.sort((a, b) => rankEtapa(b.dados.etapa) - rankEtapa(a.dados.etapa) || String(b.atualizado_em).localeCompare(String(a.atualizado_em)));
+    const [princ, ...resto] = fs;
+    const nomeP = String(princ.dados.nome || "?").split(/\s+/)[0];
+    const futuras = fs.filter((f) => f.dados.dataConsulta && f.dados.dataConsulta >= hoje && ["agendou"].includes(f.dados.etapa));
+    const comGoogle = resto.filter((f) => f.dados.googleEventId);
+    if (futuras.length > 1 || comGoogle.length) { out.para_equipe.push(nomeP + " (final " + t8.slice(-4) + "): " + (futuras.length > 1 ? "2 consultas futuras" : "evento no Google na ficha repetida")); continue; }
+    const novo: any = { ...princ.dados };
+    const hist: any[] = [...(Array.isArray(novo.historico) ? novo.historico : [])];
+    for (const r of resto) {
+      const d = r.dados || {};
+      for (const [k, v] of Object.entries(d)) {
+        if (["historico", "etapa", "id", "atualizadoEm", "criadoEm"].includes(k)) continue;
+        const atual = novo[k];
+        const vazioAtual = atual === undefined || atual === null || atual === "" || atual === "A definir" || atual === "Não sabe" || atual === 0 || /^sem nome$/i.test(String(atual));
+        if (vazioAtual && v !== undefined && v !== null && v !== "" && v !== "A definir" && v !== "Não sabe") novo[k] = v;
+      }
+      if (d.criadoEm && (!novo.criadoEm || String(d.criadoEm) < String(novo.criadoEm))) novo.criadoEm = d.criadoEm;
+      for (const h of (Array.isArray(d.historico) ? d.historico : [])) if (!hist.some((x) => x.data === h.data && x.texto === h.texto)) hist.push(h);
+    }
+    hist.sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")));
+    hist.push({ data: hoje, por: "Sistema", texto: "Ficha duplicada unida a esta: " + resto.map((r) => r.id).join(", ") + " (mesmo telefone)." });
+    novo.historico = hist.slice(-80);
+    novo.atualizadoEm = new Date().toISOString();
+    out.feitas.push(nomeP + " (final " + t8.slice(-4) + "): " + fs.length + " fichas → " + princ.id);
+    if (out.simular) { out.unidas++; continue; }
+    const w = await dbs("funil_pacientes?id=eq." + encodeURIComponent(princ.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Sistema (unir fichas)" }, body: JSON.stringify({ dados: novo }) });
+    if (!w.ok) { out.para_equipe.push(nomeP + ": erro ao salvar " + w.status); continue; }
+    for (const r of resto) {
+      const d = r.dados || {};
+      const enc = { ...d, etapa: "perdido", motivoPerda: "Ficha duplicada (unida à ficha " + princ.id + ")", duplicadaDe: princ.id, proximaAcao: "", dataProximaAcao: "",
+        reguaExame: { ...(d.reguaExame || {}), encerrada: hoje }, atualizadoEm: new Date().toISOString(),
+        historico: [...(Array.isArray(d.historico) ? d.historico : []), { data: hoje, por: "Sistema", texto: "Ficha repetida do mesmo telefone: unida à ficha " + princ.id + ". Use a outra." }] };
+      await dbs("funil_pacientes?id=eq." + encodeURIComponent(r.id), { method: "PATCH", headers: { Prefer: "return=minimal", "x-origem": "Sistema (unir fichas)" }, body: JSON.stringify({ dados: enc }) });
+      // avisos ainda na fila da ficha repetida não saem
+      await dbs("funil_avisos_medico?paciente_id=eq." + encodeURIComponent(r.id) + "&situacao=eq.fila", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ situacao: "substituido", erro: "ficha duplicada unida a " + princ.id }) });
+    }
+    out.unidas++;
   }
   return out;
 }
@@ -1643,7 +1869,8 @@ async function reativarImplantes(p: { simular?: boolean } = {}) {
     if (p.simular) { out.puladas.push("simulado: " + (c.nome || "(sem nome)") + " " + t8.slice(-4)); continue; }
     try {
       const tel = String(c.tel).replace(/\D/g, "");
-      await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      const env = await ia365(tel.startsWith("55") ? tel : "55" + tel, { type: "text", text: msg, authorName: "Bia (retomada)" });
+      if (foiPulado(env)) { out.puladas.push("trava: " + env.pulado); continue; }
       if (w[0]?.chat_id) await dbs("funil_whats_envios", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ chat_id: w[0].chat_id, texto: msg, por: "retomada@alinhaface", por_nome: "Bia (retomada)" }) });
       if (c.id) {
         const f: any[] = await dbs("funil_pacientes?select=dados&id=eq." + encodeURIComponent(c.id)).then((r) => r.ok ? r.json() : []);
@@ -1912,6 +2139,10 @@ Deno.serve(async (req) => {
   }
   if (p.acao === "pesquisa_parados") {
     try { return json(await pesquisaParados({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
+  }
+  // 23/12/2026: junta fichas repetidas do mesmo telefone (agendador diário). Não recebe dados de fora.
+  if (p.acao === "unificar_fichas") {
+    try { return json(await unificarFichas({ simular: false })); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
   }
   if (p.acao === "reativar_implantes") {
     try { return json(await reativarImplantes({})); } catch (e) { return json({ erro: String((e as Error).message || e) }, 500); }
@@ -2354,7 +2585,7 @@ Deno.serve(async (req) => {
         if (!p.chatId || !texto) return json({ erro: "falta conversa ou texto" }, 400);
         if (texto.length > 4000) return json({ erro: "mensagem longa demais" }, 400);
         const id = encodeURIComponent(p.chatId);
-        await ia365(await telDoChat(auth, p.chatId), { type: "text", text: texto.slice(0, 4000), pauseAI: true, authorName: String(eu.email || "Equipe") });
+        await ia365(await telDoChat(auth, p.chatId), { manual: true, type: "text", text: texto.slice(0, 4000), pauseAI: true, authorName: String(eu.email || "Equipe") });
         await registrarEnvio(auth, p.chatId, texto, eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
           method: "PATCH",
@@ -2373,9 +2604,9 @@ Deno.serve(async (req) => {
         const legenda = String(p.legenda || "").trim().slice(0, 1000);
         const telA = await telDoChat(auth, p.chatId);
         if (p.tipo === "documento") {
-          await ia365(telA, { pauseAI: true, type: "document", mediaUrl: url, fileName: String(p.nome || "documento.pdf").slice(0, 120), caption: legenda || undefined });
+          await ia365(telA, { manual: true, pauseAI: true, type: "document", mediaUrl: url, fileName: String(p.nome || "documento.pdf").slice(0, 120), caption: legenda || undefined });
         } else {
-          await ia365(telA, { pauseAI: true, type: "image", mediaUrl: url, caption: legenda || undefined });
+          await ia365(telA, { manual: true, pauseAI: true, type: "image", mediaUrl: url, caption: legenda || undefined });
         }
         await registrarEnvio(auth, p.chatId, legenda || String(p.nome || "arquivo"), eu.email);
         await rest(auth, "funil_whats?chat_id=eq." + id, {
@@ -2504,6 +2735,7 @@ Deno.serve(async (req) => {
       }
       case "faltosos_teste": return json(await recuperarFaltosos({ simular: p.simular !== false, limite: Number(p.limite) || 5 }));
       case "resumo_diario_teste": return json(await resumoDiario(true));
+      case "unificar_fichas_teste": return json(await unificarFichas({ simular: p.simular !== false }));
       case "pesquisa_parados_teste": return json(await pesquisaParados({ simular: p.simular !== false, limite: Number(p.limite) || 15, ids: Array.isArray(p.ids) ? p.ids : undefined }));
       case "reativar_implantes_teste": return json(await reativarImplantes({ simular: true }));
       case "relatorio_cobranca_teste": return json(await relatorioCobranca(true));

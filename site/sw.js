@@ -1,7 +1,7 @@
 // Service worker do app Funil Alinha Face.
 // Sempre busca a versão mais nova na internet; o cache só serve se a conexão cair.
 // Nunca guarda dados de pacientes: chamadas ao Supabase passam direto.
-const CACHE = "funil-v117";
+const CACHE = "funil-v118";
 const BASE = ["./", "index.html", "painel.html", "medico.html", "comercial.html", "voucher.html", "orientacoes.html", "auth.js", "whats.js", "recados.js", "agenda.js", "tele.js", "camila.js", "sala.html", "config.js", "base.css", "manifest.webmanifest", "icones/icone-192.png"];
 
 self.addEventListener("install", e => {

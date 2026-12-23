@@ -3306,6 +3306,27 @@ function abrirDrawer(id, pre){
   d.appendChild(h);
 
   const b = el("div","body");
+  // 23/12/2026: paciente disse que não quer seguir → mensagens automáticas desligadas (a equipe pode religar)
+  if(id && p.naoContatar && p.naoContatar.em){
+    const av = el("div"); av.style.cssText = "background:#fff4e5;border:1px solid #f0b46b;border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:13px";
+    av.append(el("div",null,"🔕 Mensagens automáticas desligadas desde "+dataBR(String(p.naoContatar.em).slice(0,10))+". O paciente disse: “"+(p.naoContatar.frase||"não quer seguir")+"”"));
+    const rl = el("button","btn btn-sm","Religar mensagens automáticas"); rl.style.marginTop = "6px";
+    rl.addEventListener("click", async ()=>{
+      if(!confirm("Religar a régua, as pesquisas e as retomadas automáticas para este paciente?")) return;
+      const q = Object.assign({}, pacientes.get(id) || p); delete q.naoContatar;
+      registrarHistorico(q, "Mensagens automáticas religadas pela equipe");
+      try{ const t8 = String(q.telefone||"").replace(/\D/g,"").slice(-8); if(FUNIL.sb && t8.length===8) await FUNIL.sb.from("funil_whats").update({ nao_contatar_em:null, nao_contatar_frase:null }).eq("tel8", t8); }catch(e){}
+      salvar(q); fecharOverlays(); toast("Mensagens automáticas religadas.");
+    });
+    av.appendChild(rl); b.appendChild(av);
+  }
+  if(id && p.duplicadaDe){
+    const av = el("div"); av.style.cssText = "background:#eef4ff;border:1px solid #9db8ef;border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:13px";
+    av.append(el("div",null,"🔗 Esta ficha era repetida (mesmo telefone) e foi unida à ficha principal."));
+    const ab = el("button","btn btn-sm","Abrir a ficha principal"); ab.style.marginTop = "6px";
+    ab.addEventListener("click", ()=>{ if(pacientes.get(p.duplicadaDe)) abrirDrawer(p.duplicadaDe); else toast("Ficha principal não encontrada."); });
+    av.appendChild(ab); b.appendChild(av);
+  }
 
   const fs1 = el("fieldset"); fs1.append(el("div","legend","Contato"));
   const g1 = el("div","grid2");
@@ -3594,6 +3615,16 @@ function abrirDrawer(id, pre){
   save.addEventListener("click", async ()=>{
     const nome = $("#f_nome").value.trim();
     if(!nome){ $("#f_nome").focus(); toast("O nome do paciente é obrigatório."); return; }
+    // 23/12/2026 (caso Eliana): ficha nova com telefone que já existe no funil → abre a que já existe (com ou sem o 9)
+    if(!id){
+      const t8n = String($("#f_tel").value||"").replace(/\D/g,"").slice(-8);
+      const ja = t8n.length===8 ? [...pacientes.values()].find(x=>!x.duplicadaDe && String(x.telefone||"").replace(/\D/g,"").slice(-8)===t8n) : null;
+      if(ja){
+        if(confirm("Já existe uma ficha com este WhatsApp: "+(ja.nome||"sem nome")+" ("+((STAGES.find(z=>z.k===ja.etapa)||{}).l || ja.etapa || "")+").\n\nOK = abrir a ficha que já existe (recomendado)\nCancelar = continuar e criar outra mesmo assim")){
+          abrirDrawer(ja.id); return;
+        }
+      }
+    }
     const antes = p.etapa;
     const empAntes = p.empresaOpme||"";
     const etapaSel = $("#f_etapa").value, perdOutra = etapaSel==="perdido_outra";

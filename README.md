@@ -70,3 +70,21 @@ Todo dia, das 6h às 8h (SP), o agendador `bia-aprendizado-diario` (066) chama `
 lê as conversas da Bia das últimas 24 h no IA365, grava cada erro em `funil_bia_aprendizados`, junta os erros novos por tipo e
 prepara as correções prontas (regra + exemplos) em `funil_config.bia_pacote_melhoria`. Na segunda, manda ao diretor o resumo da semana.
 No painel: botão **🧠 Aprendizados da Bia** (só admin), onde se copia a correção e se marca como aplicada ou descartada.
+
+## Trava das mensagens automáticas (23/12/2026)
+
+Toda mensagem automática (régua do exame, pesquisa, retomadas, lembretes, avisos) passa por `travaAutomatica` na função `whats`:
+
+- **Não repete:** a mesma mensagem para o mesmo número em 20 h não sai de novo (registro em `funil_envios_auto`).
+- **Não insiste:** nas campanhas (régua, pesquisa, retomadas, convites), quem disse que não quer seguir não recebe mais nada.
+  A frase é percebida na hora pelo webhook ou antes de cada campanha (lendo a conversa) e a IA confirma. Fica marcado em
+  `funil_whats.nao_contatar_em` e em `dados.naoContatar` da ficha; no painel aparece o aviso 🔕 com o botão para religar.
+  Se o paciente voltar a querer seguir, religa sozinho.
+- Cada mensagem barrada vira um aprendizado ("Mensagem automática indevida") em 🧠 Aprendizados da Bia, e a auditoria
+  diária também procura esse tipo de erro nas conversas.
+- Mensagens digitadas pela equipe (`manual: true`) nunca são barradas.
+
+**Fichas duplicadas:** todo dia às 7h41 (SP) `unificar_fichas` junta as fichas do mesmo telefone (com ou sem o 9) na mais
+avançada; a outra vai para Encerrado como "Ficha duplicada" e fica ligada à principal. Casos com duas consultas futuras ou
+evento no Google ficam para a equipe. No painel, criar ficha com um WhatsApp que já existe abre a ficha existente.
+SQL: `supabase/081_trava_automaticas.sql`.
