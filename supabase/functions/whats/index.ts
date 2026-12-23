@@ -1372,6 +1372,18 @@ async function hmacConfere(corpo: string, assinatura: string) {
   return a.toLowerCase() === hex || a === b64;
 }
 // webhook: atualiza a conversa na hora (o gatilho do banco cria a ficha das conversas novas)
+// 23/12/2026: frases do paciente em andamento que pedem ação da equipe (ordem = prioridade)
+const SITUACAO = [
+  { k: "dificuldade", e: "🆘", t: "Paciente com dificuldade", a: "falar com o paciente e destravar (valor, plano, onde fazer, documentos).",
+    re: /(dificuldade|n[aã]o (estou |t[oô] |to )?consegu|n[aã]o consegui|n[aã]o tenho (como|dinheiro|condi)|sem condi[cç]|muito caro|t[aá] caro|est[aá] caro|complicad|plano (n[aã]o|negou|recusou)|negad[oa]|n[aã]o (foi )?autoriz|n[aã]o cobre|n[aã]o aceita)/i },
+  { k: "aguardando", e: "⏳", t: "Paciente aguardando", a: "ver o que ele espera (autorização, resultado, retorno) e cobrar quem precisa.",
+    re: /(aguardando|esperando|ainda n[aã]o (saiu|liberou|autorizou|chegou|retornou|responderam|me ligaram|deram retorno)|em an[aá]lise|demorando|sem resposta|sem retorno|ningu[eé]m (me )?(ligou|retornou|respondeu))/i },
+  { k: "agendou", e: "📅", t: "Paciente disse que já agendou", a: "anotar a data na ficha (exame/consulta/cirurgia) e acompanhar.",
+    re: /(j[aá] (agendei|marquei|est[aá] (agendad|marcad))|agendei|marquei|consegui (agendar|marcar)|t[aá] (agendad|marcad)|est[aá] (agendad|marcad)|(tenho|tem) (hora|hor[aá]rio|data) marcad|(vou fazer|fa[cç]o|vou realizar) (o exame |a tomografia |a resson[aâ]ncia )?(dia|em|no dia|na semana|semana que vem|m[eê]s que vem|janeiro|fevereiro|mar[cç]o|abril))/i },
+];
+const ETAPAS_ANDAMENTO = new Set(["compareceu", "exames_sol", "exames_ok", "retorno", "proposta", "docs_conv", "autorizacao", "autorizado", "cir_marcada"]);
+const ETAPA_NOME: Record<string, string> = { compareceu: "já consultou", exames_sol: "exames pedidos", exames_ok: "exames entregues", retorno: "retorno feito",
+  proposta: "proposta enviada", docs_conv: "documentos do convênio", autorizacao: "aguardando autorização", autorizado: "autorizado", cir_marcada: "cirurgia marcada" };
 async function webhookIA365(p: any) {
   const c = p?.conversation || {};
   if (!c.id) return { ok: true, ignorado: "sem conversa" };
@@ -1413,6 +1425,32 @@ async function webhookIA365(p: any) {
           if (!x.recusou) await desmarcarNaoContatar(t8, txt);
         }
       } catch { /* a trava confere de novo antes de cada campanha */ }
+    }
+  }
+  // 23/12/2026 (regra do Junior, caso Thaiz 9657): paciente em andamento (consultou em diante) diz que já agendou/marcou,
+  // que está com dificuldade ou aguardando algo → avisa o Junior e a Ana Clara na hora para agirem
+  if (p.event === "message.created" && m?.from === "customer" && t8.length === 8) {
+    const txt = String(m.text || m.transcription || "").replace(/\s+/g, " ").trim();
+    const tipo = SITUACAO.find((x) => x.re.test(txt));
+    if (txt && tipo) {
+      try {
+        const fr: any[] = await dbs(`funil_pacientes?select=id,dados,cirurgiao_email&dados->>telefone=like.*${t8}&order=atualizado_em.desc&limit=1`).then((r) => r.ok ? r.json() : []);
+        const f = fr[0], et = String(f?.dados?.etapa || "");
+        if (f && ETAPAS_ANDAMENTO.has(et)) {
+          let cir = "";
+          if (f.cirurgiao_email) {
+            const pf: any[] = await dbs(`perfis?select=nome&email=eq.${encodeURIComponent(String(f.cirurgiao_email).split("#")[0])}&limit=1`).then((r) => r.ok ? r.json() : []);
+            cir = pf[0]?.nome || "";
+          }
+          const novo = await rpc("abrir_alerta", { p_tipo: "paciente_situacao", p_chave: "sit-" + tipo.k + ":" + c.id + ":" + new Date().toISOString().slice(0, 10),
+            p_titulo: tipo.t + ": " + (f.dados?.nome || c.name || "paciente") + (cir ? " (" + cir + ")" : ""), p_detalhe: txt.slice(0, 300), p_chat: c.id, p_paciente: f.id });
+          if (novo) await avisarJuniorAna(tipo.e + " *" + tipo.t + "*"
+            + "\nPaciente: " + (f.dados?.nome || c.name || "sem nome") + " · (" + t8.slice(0, 4) + "-" + t8.slice(4) + ")"
+            + (cir ? "\nCirurgião: " + cir : "") + "\nEtapa no funil: " + (ETAPA_NOME[et] || et)
+            + "\nMensagem: \"" + txt.slice(0, 220) + "\""
+            + "\nAção: " + tipo.a + "\nPainel: https://funil-alinhaface.pages.dev/painel.html");
+        }
+      } catch (e) { console.log("situacao: erro", String(e)); }
     }
   }
   return { ok: true, conversa: c.id, nova: !existe };
