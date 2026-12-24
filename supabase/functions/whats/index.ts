@@ -293,6 +293,9 @@ const ia365Texto = (tel: string, texto: string) => ia365(tel, { manual: true, ty
 // ---------- Claude direto (Anthropic) — substitui o agente "Resumo de Consultas" do GPT Maker (02/12/2026) ----------
 // Chave no segredo ANTHROPIC_API_KEY (conta da Alinha Face no console da Anthropic).
 const CLAUDE_MODELO = "claude-sonnet-5-5";
+// 24/12/2026 (custo): tarefas internas (extrair ficha, classificar, auditar, resumir erros) no Haiku, 20x mais barato.
+// Sonnet fica só no que vai para o paciente ou para o prontuário (retomadas, faltosos, resumo de consulta, reescrever a Bia).
+const CLAUDE_BARATO = "claude-haiku-5-5";
 const SYS_TAREFAS = "Você é o assistente interno da Alinha Face (cirurgia bucomaxilofacial: ATM/DTM, ortognática, implantes). "
   + "Faz tarefas para a equipe: resumir, extrair dados, classificar respostas e analisar casos. Responda em português do Brasil, "
   + "seja objetivo, não invente informações e siga EXATAMENTE o formato pedido (quando pedirem JSON, responda só o JSON).";
@@ -300,13 +303,13 @@ const SYS_RESUMO_CONSULTA = SYS_TAREFAS + "\n\nQuando receber \"GERAR RESUMO\" c
   + "com estas seções, nesta ordem, cada título em maiúsculas seguido de dois-pontos:\n"
   + "QUEIXA PRINCIPAL:\nHISTÓRIA E SINTOMAS:\nEXAMES E ACHADOS CITADOS:\nCONVÊNIO:\nAVALIAÇÃO DO CIRURGIÃO:\nCONDUTA:\nEXAMES SOLICITADOS:\nPENDÊNCIAS DA EQUIPE:\n"
   + "Frases curtas ou tópicos. O que não foi falado: \"não mencionado\". Não use markdown (sem asteriscos ou #).";
-async function claude(system: string, prompt: string, max = 2500): Promise<string> {
+async function claude(system: string, prompt: string, max = 2500, modelo = CLAUDE_BARATO): Promise<string> {
   const k = Deno.env.get("ANTHROPIC_API_KEY");
   if (!k) throw new Error("falta o segredo ANTHROPIC_API_KEY");
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: CLAUDE_MODELO, max_tokens: max, system, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: modelo, max_tokens: max, system, messages: [{ role: "user", content: prompt }] }),
   });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error("Claude " + r.status + ": " + String(j?.error?.message || "").slice(0, 200));
@@ -316,13 +319,13 @@ async function claude(system: string, prompt: string, max = 2500): Promise<strin
 }
 
 // resposta estruturada (JSON garantido) via ferramenta obrigatória
-async function claudeJSON(system: string, prompt: string, schema: Record<string, unknown>, max = 12000): Promise<any> {
+async function claudeJSON(system: string, prompt: string, schema: Record<string, unknown>, max = 12000, modelo = CLAUDE_BARATO): Promise<any> {
   const k = Deno.env.get("ANTHROPIC_API_KEY");
   if (!k) throw new Error("falta o segredo ANTHROPIC_API_KEY");
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: CLAUDE_MODELO, max_tokens: max, system, messages: [{ role: "user", content: prompt }],
+    body: JSON.stringify({ model: modelo, max_tokens: max, system, messages: [{ role: "user", content: prompt }],
       tools: [{ name: "registrar", description: "Registra o resultado.", input_schema: schema }], tool_choice: { type: "auto" } }),
   });
   const j: any = await r.json().catch(() => ({}));
@@ -1335,7 +1338,7 @@ async function reescreverComportamento(licoes: string, auth: string) {
     "Reescreva o COMPORTAMENTO da Bia (assistente de WhatsApp da Alinha Face, agora no Claude Sonnet 5.5) incorporando as LIÇÕES DA AUDITORIA de conversas reais. "
     + "Regras: mantenha TODO o conteúdo factual atual (endereços, médicos, dias, convênio, roteiros, apresentação e quiz copiados exatamente, intenções e seus nomes exatos, seção 9 TREINAMENTOS inteira). "
     + "Integre cada lição na seção certa, sem duplicar o que já existe (funda regras parecidas em uma só). Frases curtas e diretas, numeração de seções mantida. Não invente fatos novos.\n\n"
-    + "COMPORTAMENTO ATUAL:\n" + atual + "\n\nLIÇÕES DA AUDITORIA:\n" + licoes.slice(0, 30000), 24000);
+    + "COMPORTAMENTO ATUAL:\n" + atual + "\n\nLIÇÕES DA AUDITORIA:\n" + licoes.slice(0, 30000), 24000, CLAUDE_MODELO);
   const caminho = "bia/comportamento_" + Date.now() + ".txt";
   const up = await fetch(SB_URL + "/storage/v1/object/envios/" + caminho, { method: "POST", headers: { apikey: SB_KEY, Authorization: auth, "Content-Type": "text/plain; charset=utf-8" }, body: novo });
   if (!up.ok) throw new Error("upload " + up.status);
@@ -1502,7 +1505,7 @@ async function reengajar(p: any) {
     let d: any = {};
     try {
       d = await claudeJSON(SYS_RETOMADA, "Nome no WhatsApp: " + (w.nome || "(sem nome)") + "\nRetomada nº " + ((conversaSeguiu ? 0 : n) + 1) + " (a 2ª, se houver, é 2 dias depois da 1ª; seja ainda mais leve).\n\nCONVERSA:\n" + texto,
-        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600);
+        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600, CLAUDE_MODELO);
     } catch { continue; }
     if (!d.enviar || !String(d.texto || "").trim()) { out.puladas.push(String(d.motivo || "não").slice(0, 60)); if (!d.enviar) await dbs("funil_whats?chat_id=eq." + encodeURIComponent(w.chat_id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ reengajes: 2, reengaje_em: agora.toISOString() }) }); continue; }
     const msg = String(d.texto).replace(/\*/g, "").trim().slice(0, 600);
@@ -1734,7 +1737,7 @@ async function recuperarFaltosos(p: any) {
     try {
       x = await claudeJSON(SYS_FALTOU + exemplos, "Primeiro nome: " + (String(d.nome || "").split(/\s+/)[0] || "(não sei)") + "\nConsulta perdida: " + d.dataConsulta + " " + (d.horaConsulta || "")
         + "\nTentativa nº " + (feitas.length + 1) + "\n\nCONVERSA (P = paciente, B = Bia, E = equipe):\n" + linhasConversa(ms).slice(-4000),
-        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600);
+        { type: "object", properties: { enviar: { type: "boolean" }, motivo: { type: "string" }, texto: { type: "string" } }, required: ["enviar", "motivo"] }, 600, CLAUDE_MODELO);
     } catch { continue; }
     const novo = { ...d };
     if (!x.enviar || !String(x.texto || "").trim()) {
@@ -2714,7 +2717,7 @@ Deno.serve(async (req) => {
         const tr = String(linha.transcricao || "").trim();
         if (tr.length < 40) return json({ erro: "transcrição vazia ou curta demais para resumir" }, 400);
         const nomeRes = "RS" + sala.replace(/-/g, "").slice(0, 12) + Date.now();
-        const r = { message: await claude(SYS_RESUMO_CONSULTA, "GERAR RESUMO\n\n" + (/só a voz do médico/.test(tr) ? "ATENÇÃO: o paciente não autorizou a gravação da voz dele; nos trechos marcados \"só a voz do médico\" só o médico foi gravado. Monte o resumo a partir do que o médico disse (perguntas, o que ele repetiu do paciente, explicações e conduta). Não invente respostas do paciente: o que não dá para saber, escreva \"não mencionado\".\n\n" : "") + "Observações: a transcrição é automática e pode errar palavras parecidas (ex.: \"a mil\"/\"a 1000\" = Amil, \"uni med\" = Unimed, \"bradesco saúde\", \"sul américa\", \"hap vida\" = Hapvida, \"notre dame\"/\"intermédica\"). Interprete pelo contexto. Use TUDO o que foi falado, inclusive em perguntas e respostas curtas (ex.: \"Qual seu plano? É a Amil\" = CONVÊNIO: Amil; \"Você tem dor de cabeça? Tenho\" = sintoma). Escreva \"não mencionado\" só quando o assunto realmente não apareceu.\n\nTranscrição da consulta (em trechos, na ordem):\n" + tr.slice(0, 60000), 3000) };
+        const r = { message: await claude(SYS_RESUMO_CONSULTA, "GERAR RESUMO\n\n" + (/só a voz do médico/.test(tr) ? "ATENÇÃO: o paciente não autorizou a gravação da voz dele; nos trechos marcados \"só a voz do médico\" só o médico foi gravado. Monte o resumo a partir do que o médico disse (perguntas, o que ele repetiu do paciente, explicações e conduta). Não invente respostas do paciente: o que não dá para saber, escreva \"não mencionado\".\n\n" : "") + "Observações: a transcrição é automática e pode errar palavras parecidas (ex.: \"a mil\"/\"a 1000\" = Amil, \"uni med\" = Unimed, \"bradesco saúde\", \"sul américa\", \"hap vida\" = Hapvida, \"notre dame\"/\"intermédica\"). Interprete pelo contexto. Use TUDO o que foi falado, inclusive em perguntas e respostas curtas (ex.: \"Qual seu plano? É a Amil\" = CONVÊNIO: Amil; \"Você tem dor de cabeça? Tenho\" = sintoma). Escreva \"não mencionado\" só quando o assunto realmente não apareceu.\n\nTranscrição da consulta (em trechos, na ordem):\n" + tr.slice(0, 60000), 3000, CLAUDE_MODELO) };
         let resumo = String(r?.message || "").trim();
         // às vezes a resposta não vem na hora: busca a resposta do agente na conversa
         for (let t = 0; t < 20 && !resumo; t++) {
