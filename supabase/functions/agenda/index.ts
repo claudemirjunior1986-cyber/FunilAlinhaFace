@@ -601,7 +601,7 @@ async function nomeDoWhats(t8: string): Promise<string> {
   } catch { return ""; }
 }
 const INSTR_NOME = (n: string) => n
-  ? `Chame a pessoa de ${n} desde a primeira mensagem e NÃO pergunte o nome (pergunte só a cidade, se faltar).`
+  ? `"${n}" é só o nome do perfil do WhatsApp/ficha. Use-o na primeira mensagem e não pergunte o nome. MAS se, na conversa, a pessoa disser outro nome ("sou o Bruno", "meu nome é…", "pode me chamar de…") ou disser que fala por outra pessoa, use o nome que ela disse em TODAS as mensagens, inclusive na confirmação da consulta, e passe esse nome ao agendar.`
   : "O perfil não tem um nome de pessoa: se precisar, pergunte como pode chamar.";
 async function fichaParaBia(telefone: string) {
   const t8 = String(telefone || "").replace(/\D/g, "").slice(-8);
