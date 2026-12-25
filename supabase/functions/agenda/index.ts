@@ -96,7 +96,7 @@ const MEDICOS: Record<string, { nome: string; email: string; unidades: string }>
   bucomaxilo: { nome: "Equipe Clínica Bucomaxilofacial", email: "clinicabucomaxilofacial@alinhaface.com.br", unidades: "Vila Mariana (Vila Clementino)" },
   magno: { nome: "Dr. Magno Liberato", email: "magnoliberato@hotmail.com", unidades: "Moema" },
 };
-// SP presencial (15/12/2026): Moema com o Dr. Magno Liberato é a 1ª opção; Bradesco escolhe entre Moema e Vila Mariana; Mooca (Dr. Afonso) se a pessoa pedir
+// SP presencial (25/12/2026): Amil → só Vila Mariana; demais planos ou sem plano → Moema (Dr. Magno), Vila Mariana ou Mooca (Dr. Afonso), à escolha
 const MOEMA = "SP · Moema (Al. dos Jurupis, 455)";
 const ehMooca = (t: string) => /mooca|paes de barros/.test(semAcento(t || ""));
 const ehMoema = (t: string) => /moema|jurupis/.test(semAcento(t || ""));
@@ -111,9 +111,9 @@ function medicoPresencial(estado: string, local: string, _pref = ""): string | n
 }
 function unidadesDe(estado: string) {
   if (NORDESTE.includes(estado)) return "Salvador";
-  if (estado === "SP") return "em São Paulo a unidade principal é MOEMA, com o Dr. Magno Liberato (Alameda dos Jurupis, 455, 10º andar, Moema; segunda à tarde e quinta à tarde e à noite). Ofereça SEMPRE Moema primeiro. "
-    + "Se a pessoa tiver plano Bradesco, deixe ela escolher entre Moema e Vila Mariana (Vila Clementino, Rua Botucatu, 591, conjunto 122, pertinho do metrô Hospital São Paulo, com a Equipe Clínica Bucomaxilofacial). "
-    + "Só se a pessoa não puder nos dias de Moema ou pedir outra região, ofereça Mooca (Av. Paes de Barros, 3399, com o Dr. Afonso) ou Vila Mariana.";
+  if (estado === "SP") return "em São Paulo há 3 unidades presenciais (regra de 25/12/2026): MOEMA, com o Dr. Magno Liberato (Alameda dos Jurupis, 455, 10º andar; segunda à tarde e quinta à tarde e à noite; sempre cite o Instagram dele: instagram.com/drmagnoliberato), "
+    + "VILA MARIANA (Vila Clementino, Rua Botucatu, 591, conjunto 122, pertinho do metrô Hospital São Paulo, com a Equipe Clínica Bucomaxilofacial) e MOOCA (Av. Paes de Barros, 3399, com o Dr. Afonso). "
+    + "Plano AMIL → somente Vila Mariana (não ofereça as outras). Qualquer outro plano, particular ou sem plano → ofereça as 3 e deixe a pessoa escolher.";
   if (estado === "RS") return "Porto Alegre";
   return "";
 }
