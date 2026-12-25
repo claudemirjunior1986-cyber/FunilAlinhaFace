@@ -390,7 +390,7 @@ function renderAgendaTodos(box){
       bt.style.borderLeft = "4px solid " + agCorMedico(p.cirurgiao||"");
       const txt = el("span");
       txt.append(el("span",null,(p.modalidade==="Presencial"?"🏥 ":"💻 ") + (p.nome||"Sem nome")),
-                 el("small",null, agNomeMedico(p.cirurgiao||"") + (p.etapa==="noshow" ? " · faltou" : (p.etapa!=="agendou" ? " · atendido" : ""))));
+                 el("small",null, agNomeMedico(p.cirurgiao||"") + (p.etapa==="noshow" ? " · faltou" : (["","triagem","lead","agendou","perdido"].includes(p.etapa||"") ? "" : " · atendido"))));
       bt.append(el("b",null,p.horaConsulta), txt);
       bt.title = (p.modalidade||"") + (p.local && p.modalidade==="Presencial" ? " · " + p.local : "") + " — abrir ficha";
       bt.addEventListener("click",()=>abrirDrawer(p.id));
