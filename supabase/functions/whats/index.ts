@@ -1375,6 +1375,8 @@ async function hmacConfere(corpo: string, assinatura: string) {
   return a.toLowerCase() === hex || a === b64;
 }
 // webhook: atualiza a conversa na hora (o gatilho do banco cria a ficha das conversas novas)
+// 26/12/2026: frases de raciocínio interno que a Bia não pode mandar ao paciente
+const RACIOCINIO = /(sigo o roteiro|ofere[cç]o (as|a|o|os) [^.]{0,40}(unidade|op[cç]|hor[aá]r)|como o plano (j[aá] )?(é|e) conhecido|n[aã]o (é|e) (amil|bradesco)\b|\(\s*[^)]{0,30}, n[aã]o (amil|bradesco)\s*\)|ent[aã]o a unidade (é|e)|vou (oferecer|seguir o roteiro|chamar a inten|consultar a inten)|a inten[cç][aã]o (devolveu|retornou)|segundo a regra|pela regra)/i;
 // 23/12/2026: frases do paciente em andamento que pedem ação da equipe (ordem = prioridade)
 const SITUACAO = [
   { k: "dificuldade", e: "🆘", t: "Paciente com dificuldade", a: "falar com o paciente e destravar (valor, plano, onde fazer, documentos).",
@@ -1428,6 +1430,22 @@ async function webhookIA365(p: any) {
           if (!x.recusou) await desmarcarNaoContatar(t8, txt);
         }
       } catch { /* a trava confere de novo antes de cada campanha */ }
+    }
+  }
+  // 26/12/2026 (casos Ellen 3722 e Thayná 9…): a Bia às vezes escreve o próprio raciocínio para o paciente
+  // ("Como o plano já é conhecido (Biovida, não Amil), ofereço as 3 unidades."). Não dá para barrar antes de sair
+  // (o IA365 manda direto), então avisa o Junior e a Ana na hora para apagarem "para todos" no WhatsApp.
+  if (p.event === "message.created" && m?.from === "ai") {
+    const txt = String(m.text || "").replace(/\s+/g, " ").trim();
+    if (txt && RACIOCINIO.test(txt)) {
+      try {
+        const novo = await rpc("abrir_alerta", { p_tipo: "bia_frase", p_chave: "raciocinio:" + c.id + ":" + String(m.id || txt.slice(0, 40)),
+          p_titulo: "Bia escreveu raciocínio interno para " + (c.name || "paciente"), p_detalhe: txt.slice(0, 400), p_chat: c.id });
+        if (novo) await avisarJuniorAna("⚠️ *A Bia escreveu um comentário interno para o paciente*"
+          + "\nPaciente: " + (c.name || "sem nome") + (t8.length === 8 ? " · (" + t8.slice(0, 4) + "-" + t8.slice(4) + ")" : "")
+          + "\nTrecho: \"" + (txt.match(RACIOCINIO)?.[0] || "").slice(0, 120) + "…\""
+          + "\nAção: apaguem essa mensagem \"para todos\" no WhatsApp (a parte certa pode ser reenviada à mão).");
+      } catch (e) { console.log("raciocinio: erro", String(e)); }
     }
   }
   // 23/12/2026 (regra do Junior, caso Thaiz 9657): paciente em andamento (consultou em diante) diz que já agendou/marcou,
