@@ -1376,7 +1376,7 @@ async function hmacConfere(corpo: string, assinatura: string) {
 }
 // webhook: atualiza a conversa na hora (o gatilho do banco cria a ficha das conversas novas)
 // 26/12/2026: frases de raciocínio interno que a Bia não pode mandar ao paciente
-const RACIOCINIO = /(sigo o roteiro|ofere[cç]o (as|a|o|os) [^.]{0,40}(unidade|op[cç]|hor[aá]r)|como o plano (j[aá] )?(é|e) conhecido|n[aã]o (é|e) (amil|bradesco)\b|\(\s*[^)]{0,30}, n[aã]o (amil|bradesco)\s*\)|ent[aã]o a unidade (é|e)|vou (oferecer|seguir o roteiro|chamar a inten|consultar a inten)|a inten[cç][aã]o (devolveu|retornou)|segundo a regra|pela regra)/i;
+const RACIOCINIO = /(sigo o roteiro|n[aã]o (é|e) (amil|bradesco)\b|\(\s*[^)]{0,30}, n[aã]o (amil|bradesco)\s*\)|ent[aã]o a unidade (é|e)|vou (seguir o roteiro|chamar a inten|consultar a inten)|a inten[cç][aã]o (devolveu|retornou)|segundo a regra|pela regra)/i;  // 26/12: "Perfeito! Como o plano já é conhecido, ofereço as 3 unidades:" é frase aprovada pelo Junior
 // 23/12/2026: frases do paciente em andamento que pedem ação da equipe (ordem = prioridade)
 const SITUACAO = [
   { k: "dificuldade", e: "🆘", t: "Paciente com dificuldade", a: "falar com o paciente e destravar (valor, plano, onde fazer, documentos).",
