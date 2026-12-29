@@ -615,7 +615,10 @@
   .mais-pop .btn{min-height:46px;font-size:15px}
 }
 
-.seg{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.seg button{white-space:nowrap;flex:none}
+.seg-cir{order:0}.seg-cir .seg-tit{font-size:12px;font-weight:700;color:var(--ink-3);text-transform:uppercase;letter-spacing:.05em;padding:0 8px 0 10px;align-self:center}
+.topbar .seg{flex-basis:auto}
+@media (max-width:760px){ .seg{flex-wrap:nowrap;overflow-x:auto;max-width:100%} .seg button{white-space:nowrap;flex:none} }
+@media (max-width:760px){ .topbar .seg-cir{flex-wrap:wrap;overflow:visible} .seg-cir .seg-tit{width:100%;padding:4px 10px} }
 </style>
 </head>
 <body>
@@ -637,15 +640,17 @@
       <button id="viewCir" aria-pressed="false">Cirurgias</button>
       <button id="viewCal" aria-pressed="false">Calendário</button>
       <button id="viewAg" aria-pressed="false">Agendas</button>
+      <button id="viewHoje" aria-pressed="false">Rotina do dia</button>
+      <button id="viewBoard" aria-pressed="true">Funil</button>
+      <button id="viewTable" aria-pressed="false">Tabela</button>
+      <button id="viewRel" aria-pressed="false">Relatórios</button>
+    </div>
+    <div class="seg seg-cir" role="group" aria-label="Pendências por cirurgião"><span class="seg-tit">Cirurgiões</span>
       <button id="viewGus" aria-pressed="false">Dr. Gustavo</button>
       <button id="viewAfo" aria-pressed="false">Dr. Afonso</button>
       <button id="viewVic" aria-pressed="false">Dr. Victor</button>
       <button id="viewMag" aria-pressed="false">Dr. Magno</button>
       <button id="viewVm" aria-pressed="false">Equipe Vila Mariana</button>
-      <button id="viewHoje" aria-pressed="false">Rotina do dia</button>
-      <button id="viewBoard" aria-pressed="true">Funil</button>
-      <button id="viewTable" aria-pressed="false">Tabela</button>
-      <button id="viewRel" aria-pressed="false">Relatórios</button>
     </div>
     <button class="btn" id="btnRecados" title="Orientações internas da equipe">📩 Recados</button>
     <details class="mais-menu"><summary class="btn">Mais ▾</summary><div class="mais-pop">
