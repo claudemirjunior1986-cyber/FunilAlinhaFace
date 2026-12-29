@@ -564,6 +564,10 @@
   .pend-med-item.alerta span{color:var(--crit)}
   .pend-med-item.ok{cursor:default;border-color:var(--accent)}
   button.pend-med-item:hover{border-color:var(--accent)}
+.brand-logo{flex:none;display:block;height:46px;width:auto}
+.brand-logo + div{border-left:1px solid var(--line-strong);padding-left:12px}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .brand-logo{background:#fff;border-radius:8px;padding:3px 7px} }
+@media (max-width:640px){ .brand-logo{height:38px} }
 </style>
 </head>
 <body>
@@ -571,13 +575,9 @@
 <div class="shell">
   <div class="topbar">
     <div class="brand">
-      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-        <circle cx="17" cy="17" r="16" fill="var(--accent-soft)"></circle>
-        <path d="M17 1a16 16 0 0 0 0 32Z" fill="var(--accent)"></path>
-        <path d="M5 26 L27 7" stroke="var(--gold)" stroke-width="1.6" fill="none"></path>
-      </svg>
+      <img class="brand-logo" src="icones/logo-horizontal.png" alt="Alinha Face" width="105" height="46">
       <div>
-        <h1>Funil Alinha Face</h1>
+        <h1>Funil de pacientes</h1>
         <div class="sub">Pacientes · DTM e ortognática</div>
       </div>
     </div>
