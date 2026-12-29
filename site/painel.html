@@ -607,6 +607,13 @@
   .bottom-nav button i{font-style:normal;font-size:20px}.bottom-nav button.on{color:#22525F;font-weight:700}
   body{padding-bottom:72px}
 }
+
+@media (max-width:760px){
+  /* 29/12: no celular o "Mais" (de cima e de baixo) abre igual, como uma gaveta que sobe do rodapé, sem rolar a tela */
+  .mais-pop{position:fixed;left:0;right:0;top:auto;bottom:64px;z-index:60;border-radius:16px 16px 0 0;max-height:70vh;overflow:auto;padding:12px 14px 16px;min-width:0;box-shadow:0 -8px 24px rgba(15,29,51,.18)}
+  .mais-menu[open]::before{content:"";position:fixed;inset:0;bottom:64px;background:rgba(10,18,32,.35);z-index:55}
+  .mais-pop .btn{min-height:46px;font-size:15px}
+}
 </style>
 </head>
 <body>
@@ -4031,12 +4038,13 @@ $("#viewAfo").addEventListener("click",()=>trocarModo("afo"));
 $("#viewHoje").addEventListener("click",()=>trocarModo("hoje"));
 $("#viewInicio").addEventListener("click",()=>trocarModo("inicio"));
 document.querySelectorAll(".bottom-nav button").forEach(b=>b.addEventListener("click",()=>{
-  if(b.dataset.m==="mais"){ window.scrollTo({top:0,behavior:"smooth"}); const d=document.querySelector(".mais-menu"); if(d) d.open=true; return; }
+  if(b.dataset.m==="mais"){ const d=document.querySelector(".mais-menu"); if(d) d.open=!d.open; return; }
   trocarModo(b.dataset.m); window.scrollTo({top:0});
 }));
 $("#topBusca").addEventListener("input",e=>{ filtros.busca=e.target.value; const f=$("#fBusca"); if(f) f.value=e.target.value;
   if(modo!=="table" && modo!=="board") trocarModo("table"); else render(); });
-document.addEventListener("click",e=>{ const d=document.querySelector(".mais-menu"); if(d && d.open && !d.contains(e.target)) d.open=false; });
+document.addEventListener("click",e=>{ const d=document.querySelector(".mais-menu"); if(d && d.open && (e.target===d || !d.contains(e.target)) && !e.target.closest('.bottom-nav button[data-m="mais"]')) d.open=false; });
+document.querySelectorAll(".mais-pop .btn").forEach(b=>b.addEventListener("click",()=>{ const d=document.querySelector(".mais-menu"); if(d) d.open=false; }));
 $("#viewRel").addEventListener("click",()=>trocarModo("rel"));
 
 trocarModo(modo);
