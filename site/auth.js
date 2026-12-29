@@ -70,7 +70,7 @@
   }
 
   // link "redefinir senha" do e-mail: entra logado e já abre a caixa para criar a senha nova (15/12/2026)
-  try{ if(/type=recovery/.test(location.hash)) sessionStorage.setItem("funilTrocarSenha","1"); }catch(e){}
+  try{ if(/type=(recovery|invite|signup)/.test(location.hash)) sessionStorage.setItem("funilTrocarSenha","1"); }catch(e){}
   sb.auth.onAuthStateChange(ev=>{ if(ev === "PASSWORD_RECOVERY"){ try{ sessionStorage.setItem("funilTrocarSenha","1"); }catch(e){} } });
   addEventListener("load", ()=>setTimeout(async ()=>{
     let pedir = false; try{ pedir = sessionStorage.getItem("funilTrocarSenha") === "1"; }catch(e){}
