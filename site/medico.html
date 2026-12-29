@@ -139,7 +139,7 @@
   .ret-ficha .ret-card{border:none;padding:0;box-shadow:none;background:transparent}
 
   /* topo novo 29/12/2026 */
-  .m-ola{font-family:var(--font-display);font-size:21px;font-weight:700;color:#22525F;margin:0 0 12px}
+  .m-ola{font-family:var(--font-display);font-size:17px;font-weight:700;color:#22525F;margin:0 0 12px}
   .m-hero{display:block;width:100%;text-align:left;border:0;border-radius:16px;padding:20px 22px;margin-bottom:14px;cursor:pointer;color:#fff;position:relative;
     background:linear-gradient(135deg,#22525F 0%,#17325C 100%);box-shadow:var(--shadow);font:inherit;border-bottom:4px solid #C9A262}
   .m-hero .n{font-family:var(--font-display);font-size:54px;font-weight:800;line-height:1}
@@ -158,7 +158,7 @@
   <div class="top">
     <div class="brand">
       <img class="brand-logo" src="icones/logo-horizontal.png" alt="Alinha Face" width="105" height="46">
-      <div><h1>Área do cirurgião</h1><div class="sub" id="ola">Carregando…</div></div>
+      <div><h1 id="ola">Carregando…</h1></div>
     </div>
     <button class="btn btn-sm btn-ghost" id="bSenha">Trocar senha</button>
     <button class="btn btn-sm" id="bSair">Sair</button>
@@ -445,7 +445,7 @@ function renderAgenda(){
   const deHoje = porDia[h] || [];
   const doMes = ativos.filter(p => p.dataConsulta.startsWith(calMes));
   const hr0 = Number(new Intl.DateTimeFormat("pt-BR",{hour:"numeric",hourCycle:"h23",timeZone:"America/Sao_Paulo"}).format(new Date()));
-  c.appendChild(el("p","m-ola",(hr0<12?"Bom dia":hr0<18?"Boa tarde":"Boa noite")+", "+(eu&&eu.nome||"Doutor")+(hr0<12?" ☀️":"")));
+  c.appendChild(el("p","m-ola",(hr0<12?"Bom dia ☀️":hr0<18?"Boa tarde":"Boa noite")+" · "+new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",timeZone:"America/Sao_Paulo"})));
   const exP = examesPendentes(), atras = exP.filter(p=>diasPedido(p)>10).length, exOk = pacientes.filter(p=>p.etapa==="exames_ok");
   const hero = el("button","m-hero"); hero.type="button";
   hero.append(el("div","n",String(exP.length)),
@@ -757,7 +757,7 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") fechar(); });
 
 (async ()=>{
   eu = await FUNIL.exigir(["cirurgiao"]);
-  $("#ola").textContent = "Olá, " + eu.nome;
+  $("#ola").textContent = eu.nome || "";
   await carregar();
   await carregarAvisos();
   const abrirId = new URLSearchParams(location.search).get("abrir");
