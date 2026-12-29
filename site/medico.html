@@ -762,7 +762,7 @@ document.addEventListener("keydown", e => { if(e.key === "Escape") fechar(); });
   await carregarAvisos();
   const abrirId = new URLSearchParams(location.search).get("abrir");
   if(abrirId && pacientes.some(x=>x.id===abrirId)){ abrir(abrirId); history.replaceState(null,"",location.pathname); }
-  if(avisosPendentes().length && !pacientes.some(p=>p.dataConsulta===hoje())){ aba = "avisos"; render(); }
+  // 29/12/2026 (pedido do Junior): a área do cirurgião abre sempre na Agenda
   sb.channel("avisos")
     .on("postgres_changes", { event: "*", schema: "public", table: "funil_recados" }, ev => {
       if(ev.eventType === "INSERT" && ev.new && ev.new.para === meuEmail()) toast("📩 Novo aviso de " + (ev.new.de_nome||"equipe") + (ev.new.paciente_nome ? " sobre " + ev.new.paciente_nome : ""));
