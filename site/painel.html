@@ -614,6 +614,8 @@
   .mais-menu[open]::before{content:"";position:fixed;inset:0;bottom:64px;background:rgba(10,18,32,.35);z-index:55}
   .mais-pop .btn{min-height:46px;font-size:15px}
 }
+
+.seg{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.seg button{white-space:nowrap;flex:none}
 </style>
 </head>
 <body>
@@ -637,6 +639,9 @@
       <button id="viewAg" aria-pressed="false">Agendas</button>
       <button id="viewGus" aria-pressed="false">Dr. Gustavo</button>
       <button id="viewAfo" aria-pressed="false">Dr. Afonso</button>
+      <button id="viewVic" aria-pressed="false">Dr. Victor</button>
+      <button id="viewMag" aria-pressed="false">Dr. Magno</button>
+      <button id="viewVm" aria-pressed="false">Equipe Vila Mariana</button>
       <button id="viewHoje" aria-pressed="false">Rotina do dia</button>
       <button id="viewBoard" aria-pressed="true">Funil</button>
       <button id="viewTable" aria-pressed="false">Tabela</button>
@@ -694,6 +699,9 @@
   <div id="whatsview" hidden></div>
   <div id="gusview" hidden></div>
   <div id="afoview" hidden></div>
+  <div id="vicview" hidden></div>
+  <div id="magview" hidden></div>
+  <div id="vmview" hidden></div>
   <div id="inicioview" hidden></div>
   <div id="hojeview" hidden></div>
   <div id="relview" hidden></div>
@@ -806,7 +814,7 @@ let filtros = {busca:"",etapa:"",origem:"",trat:"",conv:"",periodo:"",somenteAle
 let sortBy = {campo:"dataConsulta",dir:"asc"};
 let editandoId = null;
 let modo = "board";
-try{ const m = localStorage.getItem("funil_modo"); if(["inicio","board","table","hoje","rel","novos","gus","exames","cir","cal"].includes(m)) modo = m;
+try{ const m = localStorage.getItem("funil_modo"); if(["inicio","board","table","hoje","rel","novos","gus","afo","vic","mag","vm","exames","cir","cal"].includes(m)) modo = m;
   if(!localStorage.getItem("funil_inicio_v1")){ modo = "inicio"; localStorage.setItem("funil_inicio_v1","1"); } }catch(e){}
 let encaminhamentos = new Map();
 
@@ -1026,6 +1034,7 @@ function render(){
   if(bg){ const n = casosGustavo().length; bg.textContent = n ? "Dr. Gustavo · "+n : "Dr. Gustavo"; }
   const ba = document.getElementById("viewAfo");
   if(ba){ const n = casosMedico(MEDICOS.afo).length; ba.textContent = n ? "Dr. Afonso · "+n : "Dr. Afonso"; }
+  for(const k of MED_EXTRA){ const b = document.getElementById("view"+k.charAt(0).toUpperCase()+k.slice(1)); if(b){ const n = casosMedico(MEDICOS[k]).length; b.textContent = n ? MEDICOS[k].nome+" · "+n : MEDICOS[k].nome; } }
   const bx = document.getElementById("viewExames");
   if(bx){ const and = examesAndamento().filter(p=>!(p.dataProximaAcao && p.dataProximaAcao > hoje())), n = and.length, venc = and.filter(p=>exPrazo(p).resta<0).length + examesPendentes().length;
     bx.textContent = n ? "Exames em andamento · "+n : "Exames em andamento"; bx.classList.toggle("alerta", venc>0); }
@@ -1042,6 +1051,7 @@ function render(){
   if(modo==="novos"){ renderNovos(); return; }
   if(modo==="gus"){ renderGus(); return; }
   if(modo==="afo"){ renderAfo(); return; }
+  if(MED_EXTRA.includes(modo)){ renderMedico(modo); return; }
   if(modo==="inicio"){ renderInicio(); return; }
   if(modo==="hoje"){ renderHoje(); return; } if(modo==="rel"){ renderRel(); return; } renderKpis(); renderAlertas(); modo==="board" ? renderBoard() : renderTable(); }
 
@@ -1667,8 +1677,12 @@ const semAcento = s => String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toL
 // cada cirurgião tem sua aba: chave = palavra que marca o caso nas observações/próxima ação
 const MEDICOS = {
   gus: { nome:"Dr. Gustavo", email:"gu.martins00@gmail.com", chave:"gustavo" },
-  afo: { nome:"Dr. Afonso",  email:"dr.aptrindadefilho@gmail.com", chave:"afonso" }
+  afo: { nome:"Dr. Afonso",  email:"dr.aptrindadefilho@gmail.com", chave:"afonso" },
+  vic: { nome:"Dr. Victor",  email:"admvictorssa@gmail.com", chave:"victor" },
+  mag: { nome:"Dr. Magno",   email:"magnoliberato@hotmail.com", chave:"magno" },
+  vm:  { nome:"Equipe Vila Mariana", email:"clinicabucomaxilofacial@alinhaface.com.br", chave:"vila mariana" }
 };
+const MED_EXTRA = ["vic","mag","vm"];   // 29/12/2026: abas de pendências dos demais cirurgiões
 // tira as anotações automáticas de planilha, que citam o nome do médico mas não são pedido de retorno
 const textoLivre = t => String(t||"").replace(/\[Planilha Dr\.[^\]]*\][^;]*(;|$)/g," ");
 function marcadoMedico(m, p){
@@ -4009,6 +4023,7 @@ function trocarModo(m){
   $("#viewGus").setAttribute("aria-pressed", String(m==="gus"));
   $("#viewAfo").setAttribute("aria-pressed", String(m==="afo"));
   $("#afoview").hidden = m!=="afo";
+  for(const k of MED_EXTRA){ const id = k.charAt(0).toUpperCase()+k.slice(1); $("#view"+id).setAttribute("aria-pressed", String(m===k)); $("#"+k+"view").hidden = m!==k; }
   $("#viewHoje").setAttribute("aria-pressed", String(m==="hoje"));
   $("#viewInicio").setAttribute("aria-pressed", String(m==="inicio"));
   $("#inicioview").hidden = m!=="inicio";
@@ -4022,7 +4037,7 @@ function trocarModo(m){
   $("#hojeview").hidden = m!=="hoje";
   $("#novosview").hidden = m!=="novos";
   $("#gusview").hidden = m!=="gus";
-  $("#funilTop").hidden = m==="inicio" || m==="hoje" || m==="rel" || m==="novos" || m==="gus" || m==="afo" || m==="exames" || m==="cir" || m==="cal" || m==="ag" || m==="whats";
+  $("#funilTop").hidden = MED_EXTRA.includes(m) || m==="inicio" || m==="hoje" || m==="rel" || m==="novos" || m==="gus" || m==="afo" || m==="exames" || m==="cir" || m==="cal" || m==="ag" || m==="whats";
   if(typeof waAgendarLista==="function" && DB) waAgendarLista();
   document.querySelector('.seg button[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"center"});
   render();
@@ -4035,6 +4050,7 @@ $("#viewCal").addEventListener("click",()=>trocarModo("cal"));
 $("#viewAg").addEventListener("click",()=>trocarModo("ag"));
 $("#viewGus").addEventListener("click",()=>trocarModo("gus"));
 $("#viewAfo").addEventListener("click",()=>trocarModo("afo"));
+for(const k of MED_EXTRA){ $("#view"+k.charAt(0).toUpperCase()+k.slice(1)).addEventListener("click",()=>trocarModo(k)); }
 $("#viewHoje").addEventListener("click",()=>trocarModo("hoje"));
 $("#viewInicio").addEventListener("click",()=>trocarModo("inicio"));
 document.querySelectorAll(".bottom-nav button").forEach(b=>b.addEventListener("click",()=>{
