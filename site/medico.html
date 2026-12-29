@@ -137,13 +137,27 @@
   .ret-card textarea{min-height:64px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
   .ret-card .btn{align-self:flex-start}
   .ret-ficha .ret-card{border:none;padding:0;box-shadow:none;background:transparent}
+
+  /* topo novo 29/12/2026 */
+  .m-ola{font-family:var(--font-display);font-size:21px;font-weight:700;color:#22525F;margin:0 0 12px}
+  .m-hero{display:block;width:100%;text-align:left;border:0;border-radius:16px;padding:20px 22px;margin-bottom:14px;cursor:pointer;color:#fff;position:relative;
+    background:linear-gradient(135deg,#22525F 0%,#17325C 100%);box-shadow:var(--shadow);font:inherit;border-bottom:4px solid #C9A262}
+  .m-hero .n{font-family:var(--font-display);font-size:54px;font-weight:800;line-height:1}
+  .m-hero .t{font-size:17px;font-weight:600;margin-top:6px}
+  .m-hero .s{font-size:13.5px;opacity:.85;margin-top:4px}
+  .m-hero .go{position:absolute;right:20px;top:20px;font-size:13px;font-weight:600;color:#E9D3A6}
+  .m-kpis{grid-template-columns:repeat(4,1fr)}
+  .m-kpis .kpi .sub{display:block;font-size:11.5px;color:var(--ink-3)}
+  .kpi.ok .v{color:var(--ok)}
+  .m-vermais{margin-top:6px}
+  @media (max-width:640px){ .m-kpis{grid-template-columns:1fr 1fr} .m-hero .n{font-size:44px} }
 </style>
 </head>
 <body>
 <div class="shell">
   <div class="top">
     <div class="brand">
-      <img class="brand-logo" src="icones/logo-horizontal.png" alt="Alinha Face" width="91" height="40">
+      <img class="brand-logo" src="icones/logo-horizontal.png" alt="Alinha Face" width="105" height="46">
       <div><h1>Área do cirurgião</h1><div class="sub" id="ola">Carregando…</div></div>
     </div>
     <button class="btn btn-sm btn-ghost" id="bSenha">Trocar senha</button>
@@ -343,6 +357,17 @@ function grupo(titulo, lista, mostrarData, vazio){
 const porHorario = (a,b) => ((a.dataConsulta||"")+(a.horaConsulta||"")).localeCompare((b.dataConsulta||"")+(b.horaConsulta||""));
 
 let calMes = null, calDia = null;
+let verExames = false, verRetornos = false;
+// exames pedidos pelo cirurgião e ainda não feitos (regra: até 10 dias)
+function examesPendentes(){
+  return pacientes.filter(p => !["perdido"].includes(p.etapa) && (p.etapa==="exames_sol" || (p.etapa==="compareceu" && p.consultaPediuExames)))
+    .sort((a,b)=>diasPedido(b)-diasPedido(a));
+}
+function diasPedido(p){
+  const base = String(p.examesPedidosEm || p.dataExames || p.consultaRegistradaEm || p.dataConsulta || "").slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(base)) return -1;
+  return Math.round((Date.parse(hoje()) - Date.parse(base))/864e5);
+}
 const MESES = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
 /* ---------- casos em que a equipe espera um retorno do cirurgião ---------- */
 const semAc = s => String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -416,19 +441,39 @@ function renderAgenda(){
   Object.values(porDia).forEach(l => l.sort(porHorario));
   const pendentes = pacientes.filter(p => precisaRegistro(p) && p.dataConsulta < h).sort(porHorario);
 
-  // números rápidos
+  // ---- topo novo (29/12/2026): exames pendentes em destaque ----
   const deHoje = porDia[h] || [];
   const doMes = ativos.filter(p => p.dataConsulta.startsWith(calMes));
-  const k = el("div","kpis");
-  [["Hoje", deHoje.length, ""], ["Retornos pedidos", esperandoRetorno().length, esperandoRetorno().length?"alert":""], ["Faltam registrar", pendentes.length + deHoje.filter(precisaRegistro).length, pendentes.length?"alert":""], ["Consultas no mês", doMes.length, ""]]
-    .forEach(([l,v,cl]) => { const d = el("div","card kpi"+(cl?" "+cl:"")); d.append(el("span","v",String(v)), el("span","l",l)); k.appendChild(d); });
+  const hr0 = Number(new Intl.DateTimeFormat("pt-BR",{hour:"numeric",hourCycle:"h23",timeZone:"America/Sao_Paulo"}).format(new Date()));
+  c.appendChild(el("p","m-ola",(hr0<12?"Bom dia":hr0<18?"Boa tarde":"Boa noite")+", "+(eu&&eu.nome||"Doutor")+(hr0<12?" ☀️":"")));
+  const exP = examesPendentes(), atras = exP.filter(p=>diasPedido(p)>10).length, exOk = pacientes.filter(p=>p.etapa==="exames_ok");
+  const hero = el("button","m-hero"); hero.type="button";
+  hero.append(el("div","n",String(exP.length)),
+    el("div","t", exP.length===1 ? "paciente ainda não fez o exame que você pediu" : "pacientes ainda não fizeram o exame que você pediu"),
+    el("div","s", exP.length ? (atras ? "⚠ "+atras+" há mais de 10 dias · a equipe está cobrando cada um" : "todos dentro do prazo de 10 dias") : "nenhum exame pendente 👏"),
+    el("span","go", exP.length ? "ver lista ›" : ""));
+  hero.addEventListener("click",()=>{ verExames = !verExames; renderAgenda(); });
+  c.appendChild(hero);
+  if(verExames && exP.length){
+    const sx = el("section","grupo"); const hx = el("h2",null,"Exames pedidos e ainda não feitos"); hx.appendChild(el("span","n",String(exP.length))); sx.appendChild(hx);
+    const lx = el("div","lista");
+    exP.forEach(p=>{ const it = itemPaciente(p, true); const d = diasPedido(p);
+      const pl = it.querySelector(".pill"); if(pl){ pl.textContent = d>=0 ? d+" dia"+(d===1?"":"s") : "pedido"; pl.className = "pill "+(d>10?"crit":d>6?"warn":"neu"); }
+      lx.appendChild(it); });
+    sx.appendChild(lx); c.appendChild(sx);
+  }
+  const k = el("div","kpis m-kpis");
+  [["🧪 Exames entregues", exOk.length, exOk.length?"ok":"", "para você avaliar"], ["📅 Hoje", deHoje.length, "", "consultas"], ["💬 Retornos pedidos", esperandoRetorno().length, esperandoRetorno().length?"alert":"", "a equipe espera você"], ["📝 Faltam registrar", pendentes.length + deHoje.filter(precisaRegistro).length, pendentes.length?"alert":"", "consultas sem resumo"]]
+    .forEach(([l,v,cl,sub]) => { const d = el("div","card kpi"+(cl?" "+cl:"")); d.append(el("span","v",String(v)), el("span","l",l), el("span","sub",sub)); k.appendChild(d); });
   c.appendChild(k);
+  if(exOk.length) c.appendChild(grupo("Exames entregues: avaliar", exOk.sort(porHorario), true, ""));
   const retornos = esperandoRetorno();
   if(retornos.length){
     const sr = el("section","grupo retornos");
     const hr = el("h2",null,"A equipe está esperando seu retorno"); hr.appendChild(el("span","n",String(retornos.length)));
     sr.append(hr, el("div","dica-ret","Responda aqui mesmo. A resposta vai direto para a equipe e o caso sai desta lista."));
-    retornos.forEach(p => sr.appendChild(cartaoRetorno(p)));
+    (verRetornos ? retornos : retornos.slice(0,3)).forEach(p => sr.appendChild(cartaoRetorno(p)));
+    if(retornos.length > 3){ const vb = el("button","btn btn-sm m-vermais", verRetornos ? "Mostrar menos" : "Ver todos os "+retornos.length); vb.addEventListener("click",()=>{ verRetornos=!verRetornos; renderAgenda(); }); sr.appendChild(vb); }
     c.appendChild(sr);
   }
   if(pendentes.length) c.appendChild(grupo("Consultas passadas sem registro", pendentes, true, ""));
