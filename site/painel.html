@@ -568,6 +568,45 @@
 .brand-logo + div{border-left:1px solid var(--line-strong);padding-left:12px}
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .brand-logo{background:#fff;border-radius:8px;padding:3px 7px} }
 @media (max-width:640px){ .brand-logo{height:38px} }
+
+/* ---- tela inicial "Hoje" e topo (29/12/2026) ---- */
+.topbar{border-bottom:3px solid #C9A262;padding-bottom:14px}
+.top-busca{border:1px solid var(--line-strong);border-radius:20px;padding:8px 14px;min-width:240px;background:var(--surface);color:var(--ink)}
+.mais-menu{position:relative}.mais-menu>summary{list-style:none;cursor:pointer}.mais-menu>summary::-webkit-details-marker{display:none}
+.mais-pop{position:absolute;z-index:40;top:calc(100% + 6px);left:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:8px;display:flex;flex-direction:column;gap:6px;min-width:230px}
+.mais-pop .btn{justify-content:flex-start;width:100%}
+.in-ola{font-size:22px;font-weight:700;color:#22525F;margin:4px 0 2px;font-family:var(--font-display)}
+.in-sub{color:var(--ink-2);margin:0 0 16px;font-size:14px}
+.in-dia{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
+.in-card{background:var(--surface);border-radius:14px;padding:16px 18px;border:1px solid var(--line);position:relative;overflow:hidden;text-align:left;cursor:pointer;font:inherit;color:var(--ink)}
+.in-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--k)}
+.in-card:hover{box-shadow:var(--shadow)}
+.in-card .n{font-size:34px;font-weight:800;color:var(--k);line-height:1}.in-card .l{font-weight:600;margin-top:6px}.in-card .d{color:var(--ink-2);font-size:13px;margin-top:4px}
+.in-card .go{position:absolute;right:14px;top:14px;font-size:12px;color:var(--k);font-weight:600}
+.in-h{font-size:14px;color:#22525F;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em}
+.in-cols{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;margin-bottom:22px}
+.in-box{background:var(--surface);border-radius:14px;border:1px solid var(--line);padding:6px 14px}
+.in-row{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.in-row:last-child{border-bottom:0}
+.in-row .h{font-weight:700;color:#22525F;width:52px;flex:none}
+.in-row .nm{flex:1;min-width:0;background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.in-row .nm b{display:block}.in-row .nm span{color:var(--ink-2);font-size:13px}
+.in-row .dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px}
+.in-mini{cursor:default;font-size:13px;color:var(--ink-2)}
+.in-vazio{padding:14px 2px;color:var(--ink-3)}
+.tag{font-size:12px;padding:3px 9px;border-radius:12px;font-weight:600;white-space:nowrap}
+.t-ag{background:#E3EEF8;color:#2E5E8C}.t-ci{background:#E4F2EA;color:#1F6B49}.t-ld{background:#EEECE6;color:#5B574D}
+.in-funil{display:flex;gap:8px}.in-funil .f{flex:1;text-align:center;padding:10px 4px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.in-funil .f b{display:block;font-size:22px;color:#22525F}.in-funil .f span{font-size:12px;color:var(--ink-2)}
+.bottom-nav{display:none}
+@media (max-width:760px){
+  .in-dia{grid-template-columns:1fr 1fr;gap:10px}.in-card .n{font-size:28px}.in-cols{grid-template-columns:1fr}.in-funil{flex-wrap:wrap}.in-funil .f{flex:1 1 30%}
+  .top-busca{min-width:0;width:100%;order:9}
+  .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--line);justify-content:space-around;padding:6px 0 10px}
+  .bottom-nav button{background:none;border:0;font:inherit;font-size:11px;color:var(--ink-2);display:flex;flex-direction:column;align-items:center;gap:2px;min-width:56px;cursor:pointer}
+  .bottom-nav button i{font-style:normal;font-size:20px}.bottom-nav button.on{color:#22525F;font-weight:700}
+  body{padding-bottom:72px}
+}
 </style>
 </head>
 <body>
@@ -582,6 +621,7 @@
       </div>
     </div>
     <div class="seg" role="group" aria-label="Modo de visualização">
+      <button id="viewInicio" aria-pressed="false">☀️ Hoje</button>
       <button id="viewNovos" aria-pressed="false">Novos</button>
       <button id="viewWhats" aria-pressed="false">WhatsApp</button>
       <button id="viewExames" aria-pressed="false">Exames em andamento</button>
@@ -596,6 +636,7 @@
       <button id="viewRel" aria-pressed="false">Relatórios</button>
     </div>
     <button class="btn" id="btnRecados" title="Orientações internas da equipe">📩 Recados</button>
+    <details class="mais-menu"><summary class="btn">Mais ▾</summary><div class="mais-pop">
     <button class="btn" id="btnVoucher" title="Voucher de exames avulso: clínica parceira, nome e data de início">Gerar voucher</button>
     <button class="btn" id="btnOrient" title="Orientações pré-operatórias para enviar ao paciente">Orientações</button>
     <button class="btn" id="btnComercial" title="Casos com potencial de cirurgia: exames, propostas, convênio">Comercial</button>
@@ -604,6 +645,8 @@
     <button class="btn" id="btnBiaAprende" title="Erros da Bia encontrados nas conversas e as correções prontas para ela melhorar">🧠 Aprendizados da Bia</button>
     <button class="btn" id="btnImport">Importar</button>
     <button class="btn" id="btnExport">Exportar CSV</button>
+    </div></details>
+    <input type="search" id="topBusca" class="top-busca" placeholder="🔍 Buscar paciente, telefone…" aria-label="Buscar paciente">
     <button class="btn btn-primary" id="btnNew">+ Paciente</button>
   </div>
 
@@ -644,6 +687,7 @@
   <div id="whatsview" hidden></div>
   <div id="gusview" hidden></div>
   <div id="afoview" hidden></div>
+  <div id="inicioview" hidden></div>
   <div id="hojeview" hidden></div>
   <div id="relview" hidden></div>
 
@@ -676,6 +720,13 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="auth.js"></script>
+<nav class="bottom-nav" aria-label="Menu">
+  <button type="button" data-m="inicio"><i>☀️</i>Hoje</button>
+  <button type="button" data-m="board"><i>📋</i>Funil</button>
+  <button type="button" data-m="whats"><i>💬</i>WhatsApp</button>
+  <button type="button" data-m="cal"><i>📅</i>Agenda</button>
+  <button type="button" data-m="mais"><i>☰</i>Mais</button>
+</nav>
 <script src="whats.js"></script>
 <script src="recados.js"></script>
 <script src="agenda.js"></script>
@@ -748,7 +799,8 @@ let filtros = {busca:"",etapa:"",origem:"",trat:"",conv:"",periodo:"",somenteAle
 let sortBy = {campo:"dataConsulta",dir:"asc"};
 let editandoId = null;
 let modo = "board";
-try{ const m = localStorage.getItem("funil_modo"); if(["board","table","hoje","rel","novos","gus","exames","cir","cal"].includes(m)) modo = m; }catch(e){}
+try{ const m = localStorage.getItem("funil_modo"); if(["inicio","board","table","hoje","rel","novos","gus","exames","cir","cal"].includes(m)) modo = m;
+  if(!localStorage.getItem("funil_inicio_v1")){ modo = "inicio"; localStorage.setItem("funil_inicio_v1","1"); } }catch(e){}
 let encaminhamentos = new Map();
 
 const $ = s=>document.querySelector(s);
@@ -983,7 +1035,94 @@ function render(){
   if(modo==="novos"){ renderNovos(); return; }
   if(modo==="gus"){ renderGus(); return; }
   if(modo==="afo"){ renderAfo(); return; }
+  if(modo==="inicio"){ renderInicio(); return; }
   if(modo==="hoje"){ renderHoje(); return; } if(modo==="rel"){ renderRel(); return; } renderKpis(); renderAlertas(); modo==="board" ? renderBoard() : renderTable(); }
+
+/* ============ tela inicial "Hoje" (29/12/2026) ============ */
+function inCard(cor, n, titulo, det, acao){
+  const c = el("button","in-card"); c.type="button"; c.style.setProperty("--k",cor);
+  c.append(el("span","go","ver ›"), el("div","n",String(n)), el("div","l",titulo), el("div","d",det||""));
+  c.addEventListener("click",acao); return c;
+}
+function renderInicio(){
+  const box = $("#inicioview"); box.textContent = "";
+  const t = hoje(), ontem = new Date(Date.now()-864e5).toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});
+  const ps = [...pacientes.values()].filter(p=>!p.demo);
+  const h = Number(new Intl.DateTimeFormat("pt-BR",{hour:"numeric",hourCycle:"h23",timeZone:"America/Sao_Paulo"}).format(new Date()));
+  const saud = h<12 ? "Bom dia" : h<18 ? "Boa tarde" : "Boa noite";
+  box.append(el("p","in-ola", saud+", "+((FUNIL._nome||"").split(" ")[0]||"equipe")+(h<12?" ☀️":"")),
+    el("p","in-sub", new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",timeZone:"America/Sao_Paulo"})+" · o que precisa de você hoje"));
+  // cartões
+  const cons = ps.filter(p=>p.dataConsulta===t && !["perdido","noshow"].includes(p.etapa)).sort((a,b)=>(a.horaConsulta||"").localeCompare(b.horaConsulta||""));
+  const agoraHM = new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"America/Sao_Paulo"});
+  const prox = cons.find(p=>(p.horaConsulta||"")>=agoraHM);
+  const on = cons.filter(p=>p.modalidade!=="Presencial").length;
+  const novosL = ps.filter(p=>(p.criadoEm||"").slice(0,10)>=ontem && p.etapa!=="perdido");
+  const semAg = novosL.filter(p=>!p.dataConsulta).length;
+  const esp = (typeof WA!=="undefined" ? [...WA.chats.values()].filter(waAguardando) : []);
+  const vence = ps.filter(p=>p.dataProximaAcao && p.dataProximaAcao<=t && (typeof temAcao!=="function" || temAcao(p)) && !["perdido"].includes(p.etapa));
+  const vEx = vence.filter(p=>["exames_sol","exames_ok"].includes(p.etapa)).length, vCir = vence.filter(p=>["docs_conv","autorizacao","autorizado","cir_marcada"].includes(p.etapa)).length;
+  const grid = el("div","in-dia");
+  grid.append(
+    inCard("#2E5E8C", cons.length, "Consultas hoje", cons.length ? on+" on-line · "+(cons.length-on)+" presencia"+((cons.length-on)===1?"l":"is")+(prox?" · próxima "+prox.horaConsulta:"") : "nenhuma consulta hoje", ()=>{ calSel=t; trocarModo("cal"); }),
+    inCard("#C9A262", novosL.length, "Leads novos", "desde ontem"+(novosL.length? " · "+semAg+" ainda sem agendar":""), ()=>trocarModo("novos")),
+    inCard("#B54A3C", esp.length, "Esperando resposta", esp.length ? "pacientes aguardando no WhatsApp" : "ninguém esperando 👏", ()=>{ if(typeof WA!=="undefined") WA.filtro="aguardando"; trocarModo("whats"); }),
+    inCard("#1F6B49", vence.length, "Vence hoje", vence.length ? [vEx?vEx+" de exames":"", vCir?vCir+" de cirurgia":"", (vence.length-vEx-vCir)?(vence.length-vEx-vCir)+" outras":""].filter(Boolean).join(" · ") : "nada vencendo hoje", ()=>trocarModo("hoje"))
+  );
+  box.appendChild(grid);
+  const cols = el("div","in-cols");
+  // agenda de hoje
+  const c1 = el("div"); c1.appendChild(el("h2","in-h","Agenda de hoje"));
+  const b1 = el("div","in-box");
+  if(!cons.length) b1.appendChild(el("div","in-vazio","Nenhuma consulta marcada para hoje."));
+  for(const p of cons){
+    const r = el("button","in-row"); r.type="button";
+    const nm = el("div","nm"); const b = el("b"); const dot = el("span","dot"); dot.style.background = (typeof agCorMedico==="function" ? agCorMedico(p.cirurgiao||"") : "#6F96BD");
+    b.append(dot, document.createTextNode(p.nome||"Sem nome"));
+    nm.append(b, el("span",null,(p.modalidade==="Presencial"?"🏥 "+(p.local||"Presencial"):"💻 On-line")+" · "+(typeof agNomeMedico==="function" ? agNomeMedico(p.cirurgiao||"") : "")+(p.tratamento?" · "+p.tratamento:"")));
+    const conf = (p.regua||{}).conf===p.dataConsulta || p.consultaConfirmada===p.dataConsulta;
+    const tag = DEPOIS_CONSULTA.includes(p.etapa) ? el("span","tag t-ci","Consultou ✓") : conf ? el("span","tag t-ag","Confirmou ✓") : el("span","tag t-ld","Sem confirmar");
+    r.append(el("div","h",p.horaConsulta||"--:--"), nm, tag);
+    r.addEventListener("click",()=>abrirDrawer(p.id)); b1.appendChild(r);
+  }
+  c1.appendChild(b1); cols.appendChild(c1);
+  // precisa de ação
+  const c2 = el("div"); c2.appendChild(el("h2","in-h","Precisa de ação"));
+  const b2 = el("div","in-box");
+  const ico = {paciente_situacao:"🆘", exame_pronto:"🧪", bia_frase:"⚠️", bia_sem_resposta:"⏰", audio:"🎤", canal:"📵"};
+  const lista = alertas.filter(a=>a.tipo!=="canal").slice(0,8);
+  if(!lista.length) b2.appendChild(el("div","in-vazio","Nada pendente agora. 👏"));
+  for(const a of lista){
+    const r = el("div","in-row");
+    const nm = el("button","nm"); nm.type="button";
+    const tit = String(a.titulo||""); const em = tit.startsWith("Paciente disse que já agendou") ? "📅" : tit.startsWith("Paciente aguardando") ? "⏳" : (ico[a.tipo]||"•");
+    nm.append(el("b",null,em+" "+tit), el("span",null,(a.detalhe? "“"+String(a.detalhe).slice(0,110)+"”":"")+" · "+horaCurta(a.criado_em)));
+    nm.addEventListener("click",()=>abrirConversaDoAlerta(a));
+    const ok = el("button","btn btn-sm","Resolvido"); ok.type="button"; ok.addEventListener("click",()=>alResolver(a).then(()=>renderInicio()));
+    r.append(nm, ok); b2.appendChild(r);
+  }
+  const nc = ps.filter(p=>p.naoContatar && p.naoContatar.em).length;
+  if(nc){ const r = el("div","in-row in-mini"); r.append(el("span",null,"🔕 "+nc+" paciente"+(nc===1?"":"s")+" pediram para não ser contatados (as mensagens automáticas não vão para eles).")); b2.appendChild(r); }
+  c2.appendChild(b2); cols.appendChild(c2);
+  box.appendChild(cols);
+  // funil do mês
+  const mes = t.slice(0,7);
+  const doMes = ps.filter(p=>(p.criadoEm||"").slice(0,7)===mes && p.etapa!=="triagem");
+  const passou = (p, ks) => ks.includes(p.etapa);
+  const pos = DEPOIS_CONSULTA;
+  const etapas = [
+    ["Leads", doMes.length],
+    ["Agendaram", doMes.filter(p=>p.dataConsulta || pos.includes(p.etapa) || p.etapa==="noshow").length],
+    ["Consultaram", doMes.filter(p=>pos.includes(p.etapa)).length],
+    ["Exames", doMes.filter(p=>passou(p,["exames_sol","exames_ok","retorno","proposta","docs_conv","autorizacao","autorizado","cir_marcada","cir_feita","posop"])).length],
+    ["Autorização", doMes.filter(p=>passou(p,["docs_conv","autorizacao","autorizado","cir_marcada","cir_feita","posop"])).length],
+    ["Cirurgias", doMes.filter(p=>passou(p,["cir_marcada","cir_feita","posop"])).length]
+  ];
+  box.appendChild(el("h2","in-h","Funil do mês (quem entrou em "+new Date().toLocaleDateString("pt-BR",{month:"long",timeZone:"America/Sao_Paulo"})+")"));
+  const f = el("div","in-funil");
+  for(const [l,n] of etapas){ const d = el("div","f"); d.append(el("b",null,String(n)), el("span",null,l)); f.appendChild(d); }
+  box.appendChild(f);
+}
 
 /* ============ calendário: entradas e consultas por dia ============ */
 let calMes = null, calSel = null;
@@ -3864,6 +4003,9 @@ function trocarModo(m){
   $("#viewAfo").setAttribute("aria-pressed", String(m==="afo"));
   $("#afoview").hidden = m!=="afo";
   $("#viewHoje").setAttribute("aria-pressed", String(m==="hoje"));
+  $("#viewInicio").setAttribute("aria-pressed", String(m==="inicio"));
+  $("#inicioview").hidden = m!=="inicio";
+  document.querySelectorAll(".bottom-nav button").forEach(b=>b.classList.toggle("on", b.dataset.m===m || (b.dataset.m==="board" && m==="table")));
   $("#viewBoard").setAttribute("aria-pressed", String(m==="board"));
   $("#viewTable").setAttribute("aria-pressed", String(m==="table"));
   $("#viewRel").setAttribute("aria-pressed", String(m==="rel"));
@@ -3873,7 +4015,7 @@ function trocarModo(m){
   $("#hojeview").hidden = m!=="hoje";
   $("#novosview").hidden = m!=="novos";
   $("#gusview").hidden = m!=="gus";
-  $("#funilTop").hidden = m==="hoje" || m==="rel" || m==="novos" || m==="gus" || m==="afo" || m==="exames" || m==="cir" || m==="cal" || m==="ag" || m==="whats";
+  $("#funilTop").hidden = m==="inicio" || m==="hoje" || m==="rel" || m==="novos" || m==="gus" || m==="afo" || m==="exames" || m==="cir" || m==="cal" || m==="ag" || m==="whats";
   if(typeof waAgendarLista==="function" && DB) waAgendarLista();
   document.querySelector('.seg button[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"center"});
   render();
@@ -3887,6 +4029,14 @@ $("#viewAg").addEventListener("click",()=>trocarModo("ag"));
 $("#viewGus").addEventListener("click",()=>trocarModo("gus"));
 $("#viewAfo").addEventListener("click",()=>trocarModo("afo"));
 $("#viewHoje").addEventListener("click",()=>trocarModo("hoje"));
+$("#viewInicio").addEventListener("click",()=>trocarModo("inicio"));
+document.querySelectorAll(".bottom-nav button").forEach(b=>b.addEventListener("click",()=>{
+  if(b.dataset.m==="mais"){ window.scrollTo({top:0,behavior:"smooth"}); const d=document.querySelector(".mais-menu"); if(d) d.open=true; return; }
+  trocarModo(b.dataset.m); window.scrollTo({top:0});
+}));
+$("#topBusca").addEventListener("input",e=>{ filtros.busca=e.target.value; const f=$("#fBusca"); if(f) f.value=e.target.value;
+  if(modo!=="table" && modo!=="board") trocarModo("table"); else render(); });
+document.addEventListener("click",e=>{ const d=document.querySelector(".mais-menu"); if(d && d.open && !d.contains(e.target)) d.open=false; });
 $("#viewRel").addEventListener("click",()=>trocarModo("rel"));
 
 trocarModo(modo);
